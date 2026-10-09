@@ -14,6 +14,7 @@
 // limitations under the License.
 //
 // SPDX-License-Identifier: Apache-2.0
+// modify by lujuntuan
 #ifndef IOX_HOOFS_ERROR_HANDLING_ERROR_HANDLING_HPP
 #define IOX_HOOFS_ERROR_HANDLING_ERROR_HANDLING_HPP
 
@@ -195,7 +196,8 @@ namespace iox
     error(BINDING_C__C2CPP_ENUM_TRANSLATION_INVALID_SERVER_STATE_VALUE) \
     error(BINDING_C__C2CPP_ENUM_TRANSLATION_INVALID_SERVICE_DISCOVERY_EVENT_VALUE) \
     error(BINDING_C__C2CPP_ENUM_TRANSLATION_INVALID_MESSAGING_PATTERN_VALUE) \
-    error(EXPECTS_ENSURES_FAILED)
+    error(EXPECTS_ENSURES_FAILED) \
+    error(POSH__RUNTIME_NAME_CONTAINS_IPC_SEPARATOR)
 
     // EXPECTS_ENSURES_FAILED is used as a temporary solution to make Expects/Ensures testable
 

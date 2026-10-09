@@ -20,6 +20,7 @@ namespace iox
 {
 namespace cxx
 {
+// modify by lujuntuan
 template <uint64_t StringCapacity>
 inline bool isValidFileName(const string<StringCapacity>& name) noexcept
 {
@@ -38,9 +39,9 @@ inline bool isValidFileName(const string<StringCapacity>& name) noexcept
         return false;
     }
 
-    // dot at the end is invalid to be compatible with windows api
+    // dots and spaces at the end are invalid to be compatible with the windows api
     const char lastCharacter = name.c_str()[nameSize - 1U];
-    if (lastCharacter == '.')
+    if (lastCharacter == '.' || lastCharacter == ' ')
     {
         return false;
     }
@@ -48,11 +49,9 @@ inline bool isValidFileName(const string<StringCapacity>& name) noexcept
     // check if the file contains only valid characters
     for (uint64_t i = 0; i < nameSize; ++i)
     {
-        const char c = name.c_str()[i];
-        if (!((internal::ASCII_A <= c && c <= internal::ASCII_Z)
-              || (internal::ASCII_CAPITAL_A <= c && c <= internal::ASCII_CAPITAL_Z)
-              || (internal::ASCII_0 <= c && c <= internal::ASCII_9) || c == internal::ASCII_MINUS
-              || c == internal::ASCII_DOT || c == internal::ASCII_COLON || c == internal::ASCII_UNDERSCORE))
+        const auto c = static_cast<unsigned char>(name.c_str()[i]);
+        if (c < 32U || c == 127U || c == '/' || c == '\\' || c == '"' || c == '<' || c == '>' || c == '|' || c == '?'
+            || c == '*')
         {
             return false;
         }

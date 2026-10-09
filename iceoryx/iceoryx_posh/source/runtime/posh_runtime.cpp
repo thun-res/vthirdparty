@@ -94,6 +94,12 @@ const RuntimeName_t& PoshRuntime::verifyInstanceName(cxx::optional<const Runtime
         LogError() << "Cannot initialize runtime. Please remove leading slash from Application name " << *name.value();
         errorHandler(Error::kPOSH__RUNTIME_LEADING_SLASH_PROVIDED, nullptr, ErrorLevel::FATAL);
     }
+    else if (name.value()->find(",").has_value())
+    {
+        // modify by lujuntuan
+        LogError() << "Cannot initialize runtime. Application name must not contain the IPC separator ','!";
+        errorHandler(Error::kPOSH__RUNTIME_NAME_CONTAINS_IPC_SEPARATOR, nullptr, ErrorLevel::FATAL);
+    }
 
     return *name.value();
 }

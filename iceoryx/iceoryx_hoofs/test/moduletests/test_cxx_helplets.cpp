@@ -94,11 +94,11 @@ class Helplets_test : public Test
     }
 };
 
+// modify by lujuntuan
 bool isValidFileCharacter(const int32_t i) noexcept
 {
-    return ((ASCII_A <= i && i <= ASCII_Z) || (ASCII_CAPITAL_A <= i && i <= ASCII_CAPITAL_Z)
-            || (ASCII_0 <= i && i <= ASCII_9) || i == ASCII_MINUS || i == ASCII_DOT || i == ASCII_COLON
-            || i == ASCII_UNDERSCORE);
+    const std::string invalidCharacters = "/\\\"<>|?*";
+    return i >= 32 && i != 127 && invalidCharacters.find(static_cast<char>(i)) == std::string::npos;
 }
 
 constexpr uint64_t FILE_PATH_LENGTH = 128U;
@@ -314,10 +314,9 @@ TEST(Helplets_test_isValidFileName, ValidLetterCombinationsAreValid)
 
     for (int32_t i = 0; i <= 255; ++i)
     {
-        // for simplicity we exclude the valid dot here, since it is
-        // invalid when it occurs alone.
-        // it is tested separately
-        if (i != ASCII_DOT && isValidFileCharacter(i))
+        // Dots and spaces cannot occur at the end of a filename.
+        // They are tested separately.
+        if (i != ASCII_DOT && i != ' ' && isValidFileCharacter(i))
         {
             uint32_t index = i % 3;
 
