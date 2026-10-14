@@ -322,6 +322,22 @@ TYPED_TEST(RelativePointer_test, unRegisterPointerTest_Valid)
     EXPECT_EQ(rp1.registerPtr(1, typedPtr), true);
 }
 
+TYPED_TEST(RelativePointer_test, searchIdSkipsUnregisteredSegment)
+{
+    ::testing::Test::RecordProperty("TEST_ID", "70970b31-3f74-48da-8699-61f32c7d2985");
+    auto lowerAddress = this->partitionPtr(0);
+    auto higherAddress = this->partitionPtr(1);
+
+    ASSERT_TRUE(BaseRelativePointer::registerPtr(1, higherAddress, SHARED_MEMORY_SIZE));
+    ASSERT_TRUE(BaseRelativePointer::registerPtr(2, lowerAddress, SHARED_MEMORY_SIZE));
+    ASSERT_TRUE(BaseRelativePointer::unregisterPtr(BaseRelativePointer::searchId(higherAddress)));
+    EXPECT_EQ(BaseRelativePointer::searchId(lowerAddress), 2U);
+    ASSERT_TRUE(BaseRelativePointer::unregisterPtr(BaseRelativePointer::searchId(lowerAddress)));
+    EXPECT_EQ(BaseRelativePointer::getBasePtr(1), nullptr);
+    EXPECT_EQ(BaseRelativePointer::getBasePtr(2), nullptr);
+    EXPECT_EQ(BaseRelativePointer::searchId(lowerAddress), 0U);
+}
+
 TYPED_TEST(RelativePointer_test, unregisterPointerAll)
 {
     ::testing::Test::RecordProperty("TEST_ID", "e793b3e8-5077-499d-b628-608ecfd91b9e");

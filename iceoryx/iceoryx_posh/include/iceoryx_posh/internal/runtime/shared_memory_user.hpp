@@ -41,6 +41,10 @@ class SharedMemoryUser
                      const uint64_t segmentId,
                      const rp::BaseRelativePointer::offset_t segmentManagerAddressOffset) noexcept;
 
+    ~SharedMemoryUser() noexcept;
+
+    SharedMemoryUser(SharedMemoryUser&&) noexcept = default;
+
   private:
     void openDataSegments(const uint64_t segmentId,
                           const rp::BaseRelativePointer::offset_t segmentManagerAddressOffset) noexcept;

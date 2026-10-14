@@ -118,7 +118,7 @@ inline id_t PointerRepository<id_t, ptr_t, CAPACITY>::searchId(ptr_t ptr) const 
     for (id_t id = 1U; id <= m_maxRegistered; ++id)
     {
         // return first id where the ptr is in the corresponding interval
-        if (ptr >= m_info[id].basePtr && ptr <= m_info[id].endPtr)
+        if (m_info[id].basePtr != nullptr && ptr >= m_info[id].basePtr && ptr <= m_info[id].endPtr)
         {
             return id;
         }

@@ -50,6 +50,19 @@ SharedMemoryUser::SharedMemoryUser(const size_t topicSize,
         .or_else([](auto&) { errorHandler(Error::kPOSH__SHM_APP_MAPP_ERR); });
 }
 
+SharedMemoryUser::~SharedMemoryUser() noexcept
+{
+    for (auto& shmObject : m_dataShmObjects)
+    {
+        rp::BaseRelativePointer::unregisterPtr(rp::BaseRelativePointer::searchId(shmObject.getBaseAddress()));
+    }
+
+    if (m_shmObject.has_value())
+    {
+        rp::BaseRelativePointer::unregisterPtr(rp::BaseRelativePointer::searchId(m_shmObject->getBaseAddress()));
+    }
+}
+
 void SharedMemoryUser::openDataSegments(const uint64_t segmentId,
                                         const rp::BaseRelativePointer::offset_t segmentManagerAddressOffset) noexcept
 {

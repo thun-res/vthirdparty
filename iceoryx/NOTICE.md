@@ -78,6 +78,13 @@ Google Test (release-1.10.0)
 * Source: <https://github.com/google/googletest/tree/release-1.10.0>
 * Usage: as-is, static-linking
 
+## Local modifications
+
+Shared-memory teardown unregisters owned segment addresses while preserving move
+construction. Address lookup skips unregistered segments; a regression test covers
+cleanup when segment IDs and addresses have opposite ordering. These changes remain
+under the Apache License, Version 2.0.
+
 ## Cryptography
 
 Content may contain encryption software. The country in which you are currently
