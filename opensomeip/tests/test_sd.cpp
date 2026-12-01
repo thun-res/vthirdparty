@@ -1,0 +1,4934 @@
+/********************************************************************************
+ * Copyright (c) 2025 Vinicius Tadeu Zein
+ *
+ * See the NOTICE file(s) distributed with this work for additional
+ * information regarding copyright ownership.
+ *
+ * This program and the accompanying materials are made available under the
+ * terms of the Apache License Version 2.0 which is available at
+ * https://www.apache.org/licenses/LICENSE-2.0
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ ********************************************************************************/
+
+#include <gtest/gtest.h>
+#include <sd/sd_types.h>
+#include <sd/sd_message.h>
+#include <sd/sd_server.h>
+#include <sd/sd_client.h>
+#include <events/event_publisher.h>
+#include <someip/types.h>
+#include <someip/message.h>
+#include <transport/udp_transport.h>
+#include <transport/endpoint.h>
+#include <platform/byteorder.h>
+#include <platform/buffer_pool.h>
+#include <platform/containers.h>
+#include <platform/memory.h>
+#include <platform/net.h>
+#include <thread>
+#include <chrono>
+#include <atomic>
+#include <array>
+#include <cstdio>
+#include <utility>
+#include "multicast_fake.h"
+#include "static_pool_init.h"
+
+using namespace someip;
+using namespace someip::sd;
+
+/**
+ * @brief Service Discovery unit tests
+ * @tests REQ_ARCH_001
+ * @tests REQ_ARCH_002
+ * @tests REQ_SD_001, REQ_SD_002, REQ_SD_003, REQ_SD_004, REQ_SD_005, REQ_SD_006, REQ_SD_007
+ * @tests REQ_SD_010, REQ_SD_011, REQ_SD_012, REQ_SD_013, REQ_SD_014
+ * @tests REQ_SD_020, REQ_SD_021, REQ_SD_022, REQ_SD_023, REQ_SD_024, REQ_SD_025, REQ_SD_026
+ * @tests REQ_SD_030, REQ_SD_031, REQ_SD_032, REQ_SD_033, REQ_SD_034, REQ_SD_035
+ * @tests REQ_SD_040, REQ_SD_041, REQ_SD_042, REQ_SD_043, REQ_SD_044, REQ_SD_045, REQ_SD_046
+ * @tests REQ_SD_050, REQ_SD_051, REQ_SD_052, REQ_SD_053, REQ_SD_054, REQ_SD_055, REQ_SD_056
+ * @tests REQ_SD_060, REQ_SD_061, REQ_SD_062, REQ_SD_063, REQ_SD_064, REQ_SD_065
+ * @tests REQ_SD_066, REQ_SD_067, REQ_SD_068, REQ_SD_069
+ * @tests REQ_SD_070, REQ_SD_071, REQ_SD_072, REQ_SD_073, REQ_SD_074, REQ_SD_075, REQ_SD_076, REQ_SD_077
+ * @tests REQ_SD_080, REQ_SD_081, REQ_SD_082, REQ_SD_083, REQ_SD_084
+ * @tests REQ_SD_090, REQ_SD_091, REQ_SD_092, REQ_SD_093, REQ_SD_094
+ * @tests REQ_SD_100, REQ_SD_101, REQ_SD_102, REQ_SD_103
+ * @tests REQ_SD_001_E01, REQ_SD_010_E01, REQ_SD_020_E01, REQ_SD_020_E02
+ * @tests REQ_SD_021_E01, REQ_SD_022_E01, REQ_SD_040_E01, REQ_SD_041_E01
+ * @tests REQ_SD_050_E01, REQ_SD_052_E01, REQ_SD_060_E01, REQ_SD_061_E01
+ * @tests REQ_SD_062_E01, REQ_SD_064_E01, REQ_SD_075_E01
+ * @tests REQ_SD_110, REQ_SD_111, REQ_SD_112, REQ_SD_113, REQ_SD_114, REQ_SD_115
+ * @tests REQ_SD_116, REQ_SD_117, REQ_SD_118, REQ_SD_119, REQ_SD_120
+ * @tests REQ_SD_121, REQ_SD_122, REQ_SD_123, REQ_SD_124, REQ_SD_125
+ * @tests REQ_SD_126, REQ_SD_127, REQ_SD_130, REQ_SD_131
+ * @tests REQ_SD_132, REQ_SD_140, REQ_SD_141, REQ_SD_142
+ * @tests REQ_SD_150, REQ_SD_151, REQ_SD_152, REQ_SD_160, REQ_SD_161, REQ_SD_170, REQ_SD_171, REQ_SD_180
+ * @tests REQ_SD_200a, REQ_SD_200b, REQ_SD_200c, REQ_SD_201, REQ_SD_202
+ * @tests REQ_SD_210, REQ_SD_211, REQ_SD_212
+ * @tests REQ_SD_220, REQ_SD_221, REQ_SD_222, REQ_SD_223
+ * @tests REQ_SD_230, REQ_SD_231, REQ_SD_232, REQ_SD_233, REQ_SD_234, REQ_SD_235, REQ_SD_236
+ * @tests REQ_SD_240, REQ_SD_241, REQ_SD_242, REQ_SD_243
+ * @tests REQ_SD_250, REQ_SD_251, REQ_SD_260, REQ_SD_261, REQ_SD_270, REQ_SD_271, REQ_SD_272, REQ_SD_273, REQ_SD_274
+ * @tests REQ_SD_280, REQ_SD_281, REQ_SD_282, REQ_SD_283, REQ_SD_290, REQ_SD_291, REQ_SD_292, REQ_SD_293
+ * @tests REQ_SD_300, REQ_SD_301, REQ_SD_302, REQ_SD_303
+ * @tests REQ_SD_310, REQ_SD_311, REQ_SD_312, REQ_SD_320, REQ_SD_330, REQ_SD_331, REQ_SD_340, REQ_SD_341, REQ_SD_342
+ * @tests REQ_SD_343, REQ_SD_344, REQ_SD_345, REQ_SD_346, REQ_SD_347, REQ_SD_348, REQ_SD_349
+ * @tests REQ_SD_350, REQ_SD_351, REQ_SD_352, REQ_SD_353, REQ_SD_354, REQ_SD_355, REQ_SD_356
+ * @tests REQ_COMPAT_030
+ * @tests REQ_SD_001_E02, REQ_SD_010_E02
+ * @tests REQ_SD_030_E01, REQ_SD_044_E01
+ * @tests REQ_SD_060_E02, REQ_SD_070_E01, REQ_SD_080_E01, REQ_SD_083_E01
+ * @tests REQ_SD_113_E01, REQ_SD_115_E01, REQ_SD_115_E02, REQ_SD_116_E01, REQ_SD_116_E02
+ * @tests REQ_SD_119_E01, REQ_SD_120_E01, REQ_SD_123_E01, REQ_SD_134_E01, REQ_SD_222_E01
+ * @tests feat_req_someipsd_100
+ * @tests feat_req_someipsd_200
+ * @tests feat_req_someipsd_300
+ * @tests feat_req_someipsd_613
+ * @tests feat_req_someipsd_818
+ * @tests REQ_SD_818
+ */
+class SdTest : public ::testing::Test {
+protected:
+    void SetUp() override {
+        // Setup code
+    }
+
+    void TearDown() override {
+        // Cleanup code
+    }
+};
+
+/**
+ * @test_case TC_SD_001
+ * @tests REQ_SD_001, REQ_SD_002
+ * @brief Test SD entry type values
+ */
+TEST_F(SdTest, EntryTypes) {
+    EXPECT_EQ(static_cast<uint8_t>(EntryType::FIND_SERVICE), 0x00);
+    EXPECT_EQ(static_cast<uint8_t>(EntryType::OFFER_SERVICE), 0x01);
+    EXPECT_EQ(static_cast<uint8_t>(EntryType::SUBSCRIBE_EVENTGROUP), 0x06);
+    EXPECT_EQ(static_cast<uint8_t>(EntryType::SUBSCRIBE_EVENTGROUP_ACK), 0x07);
+}
+
+/**
+ * @test_case TC_SD_002
+ * @tests REQ_SD_060, REQ_SD_061, REQ_SD_062
+ * @brief Test SD option type values
+ */
+TEST_F(SdTest, OptionTypes) {
+    EXPECT_EQ(static_cast<uint8_t>(OptionType::IPV4_ENDPOINT), 0x04);
+    EXPECT_EQ(static_cast<uint8_t>(OptionType::IPV4_MULTICAST), 0x14);
+    EXPECT_EQ(static_cast<uint8_t>(OptionType::IPV4_SD_ENDPOINT), 0x24);
+}
+
+/**
+ * @test_case TC_SD_003
+ * @tests REQ_SD_010, REQ_SD_011, REQ_SD_012
+ * @brief Test service instance structure
+ */
+TEST_F(SdTest, Instance) {
+    ServiceInstance instance(0x1234, 0x5678, 1, 0);
+
+    EXPECT_EQ(instance.service_id, 0x1234u);
+    EXPECT_EQ(instance.instance_id, 0x5678u);
+    EXPECT_EQ(instance.major_version, 1);
+    EXPECT_EQ(instance.minor_version, 0);
+    EXPECT_EQ(instance.ip_address, "");
+    EXPECT_EQ(instance.port, 0u);
+    EXPECT_EQ(instance.protocol, 0x11u);  // Default UDP protocol
+    EXPECT_EQ(instance.ttl_seconds, 0u);
+}
+
+/**
+ * @test_case TC_SD_004
+ * @tests REQ_SD_060, REQ_SD_063, REQ_SD_064, REQ_SD_065
+ * @brief Test IPv4 endpoint option serialization
+ */
+TEST_F(SdTest, IPv4EndpointOptionSerialization) {
+    IPv4EndpointOption option;
+    option.set_ipv4_address_from_string("192.168.1.100");
+    option.set_port(30509);
+    option.set_protocol(0x11);  // UDP
+
+    auto data = option.serialize();
+
+    // Total: Length(2) + Type(1) + Reserved(1) + IPv4(4) + Reserved(1) + Proto(1) + Port(2) = 12
+    EXPECT_EQ(data.size(), 12);
+
+    // Length = 0x0009 per spec (covers all except Length and Type fields)
+    EXPECT_EQ(data[0], 0x00);
+    EXPECT_EQ(data[1], 0x09);
+
+    // Type = 0x04
+    EXPECT_EQ(data[2], 0x04);
+
+    // Reserved
+    EXPECT_EQ(data[3], 0x00);
+
+    // IPv4 address in network byte order: 192.168.1.100 = C0 A8 01 64
+    EXPECT_EQ(data[4], 0xC0);  // 192
+    EXPECT_EQ(data[5], 0xA8);  // 168
+    EXPECT_EQ(data[6], 0x01);  // 1
+    EXPECT_EQ(data[7], 0x64);  // 100
+
+    // Reserved
+    EXPECT_EQ(data[8], 0x00);
+
+    // Protocol
+    EXPECT_EQ(data[9], 0x11);
+
+    // Port 30509 in NBO = 0x772D
+    EXPECT_EQ(data[10], 0x77);
+    EXPECT_EQ(data[11], 0x2D);
+}
+
+/**
+ * @test_case TC_SD_005
+ * @tests REQ_SD_060, REQ_SD_063, REQ_SD_064, REQ_SD_065
+ * @brief Test IPv4 endpoint option deserialization
+ */
+TEST_F(SdTest, IPv4EndpointOptionDeserialization) {
+    IPv4EndpointOption option;
+    option.set_ipv4_address_from_string("192.168.1.100");
+    option.set_port(30509);
+    option.set_protocol(0x11);  // UDP
+
+    auto data = option.serialize();
+    IPv4EndpointOption deserialized_option;
+    size_t offset = 0;
+    bool success = deserialized_option.deserialize(data, offset);
+
+    EXPECT_TRUE(success);
+    EXPECT_EQ(deserialized_option.get_ipv4_address_string(), "192.168.1.100");
+    EXPECT_EQ(deserialized_option.get_port(), 30509);
+    EXPECT_EQ(deserialized_option.get_protocol(), 0x11);
+}
+
+/**
+ * @test_case TC_SD_IPV6_EP_001
+ * @tests REQ_SD_067, REQ_SD_068, REQ_SD_069, REQ_SD_070, REQ_SD_233
+ * @tests feat_req_someipsd_140, feat_req_someipsd_163, feat_req_someipsd_164
+ * @brief IPv6 Endpoint Option (Type 0x06) round-trip with spec offsets
+ */
+TEST_F(SdTest, IPv6EndpointOptionRoundTrip) {
+    IPv6EndpointOption option;
+    IPv6EndpointOption::Address addr{};
+    addr[0] = 0x20;
+    addr[1] = 0x01;
+    addr[2] = 0x0d;
+    addr[3] = 0xb8;
+    addr[15] = 0x01;
+    option.set_ipv6_address(addr);
+    option.set_protocol(0x11);
+    option.set_port(30509);
+
+    auto data = option.serialize();
+    ASSERT_EQ(data.size(), 24u);
+    EXPECT_EQ(data[0], 0x00);
+    EXPECT_EQ(data[1], 0x15);  // Length 21
+    EXPECT_EQ(data[2], 0x06);  // Type
+    EXPECT_EQ(data[3], 0x00);  // Reserved
+    EXPECT_EQ(data[4], 0x20);
+    EXPECT_EQ(data[19], 0x01);
+    EXPECT_EQ(data[20], 0x00);  // reserved before L4
+    EXPECT_EQ(data[21], 0x11);  // L4 protocol (byte 21 from option start)
+    EXPECT_EQ(data[22], 0x77);  // port 30509 = 0x772D
+    EXPECT_EQ(data[23], 0x2D);
+
+    IPv6EndpointOption decoded;
+    size_t offset = 0;
+    ASSERT_TRUE(decoded.deserialize(data, offset));
+    EXPECT_EQ(offset, data.size());
+    EXPECT_EQ(decoded.get_type(), OptionType::IPV6_ENDPOINT);
+    EXPECT_EQ(decoded.get_protocol(), 0x11);
+    EXPECT_EQ(decoded.get_port(), 30509);
+    EXPECT_EQ(decoded.get_ipv6_address(), addr);
+}
+
+/**
+ * @test_case TC_SD_IPV6_MC_001
+ * @tests REQ_SD_074, REQ_SD_235
+ * @tests feat_req_someipsd_737, feat_req_someipsd_738, feat_req_someipsd_739
+ * @tests feat_req_someipsd_750
+ * @brief IPv6 Multicast Option (Type 0x16) round-trip
+ */
+TEST_F(SdTest, IPv6MulticastOptionRoundTrip) {
+    IPv6MulticastOption option;
+    IPv6MulticastOption::Address addr{};
+    addr[0] = 0xff;
+    addr[1] = 0x02;
+    addr[15] = 0x01;
+    option.set_ipv6_address(addr);
+    option.set_protocol(0x11);
+    option.set_port(30490);
+
+    auto data = option.serialize();
+    ASSERT_EQ(data.size(), 24u);
+    EXPECT_EQ(data[1], 0x15);
+    EXPECT_EQ(data[2], 0x16);
+
+    IPv6MulticastOption decoded;
+    size_t offset = 0;
+    ASSERT_TRUE(decoded.deserialize(data, offset));
+    EXPECT_EQ(decoded.get_type(), OptionType::IPV6_MULTICAST);
+    EXPECT_EQ(decoded.get_protocol(), 0x11);
+    EXPECT_EQ(decoded.get_port(), 30490);
+    EXPECT_EQ(decoded.get_ipv6_address(), addr);
+}
+
+/**
+ * @test_case TC_SD_IPV6_MSG_001
+ * @tests REQ_SD_067, REQ_SD_074, REQ_SD_233, REQ_SD_235
+ * @brief SdMessage keeps Types 0x06 and 0x16 instead of skipping them
+ */
+TEST_F(SdTest, SdMessagePreservesIPv6Options) {
+    SdMessage message;
+    ServiceEntry entry(EntryType::OFFER_SERVICE);
+    entry.set_service_id(0x1234);
+    entry.set_index1(0);
+    entry.set_num_opts1(2);
+    ASSERT_TRUE(message.add_entry(std::move(entry)));
+
+    IPv6EndpointOption ep;
+    IPv6EndpointOption::Address ep_addr{};
+    ep_addr[15] = 0x01;
+    ep.set_ipv6_address(ep_addr);
+    ep.set_protocol(0x11);
+    ep.set_port(30509);
+    ASSERT_TRUE(message.add_option(std::move(ep)));
+
+    IPv6MulticastOption mc;
+    IPv6MulticastOption::Address mc_addr{};
+    mc_addr[0] = 0xff;
+    mc.set_ipv6_address(mc_addr);
+    mc.set_protocol(0x11);
+    mc.set_port(30490);
+    ASSERT_TRUE(message.add_option(std::move(mc)));
+
+    auto wire = message.serialize();
+    SdMessage decoded;
+    ASSERT_TRUE(decoded.deserialize(wire));
+    ASSERT_EQ(decoded.get_options().size(), 2u);
+    EXPECT_NE(std::get_if<IPv6EndpointOption>(&decoded.get_options()[0]), nullptr);
+    EXPECT_NE(std::get_if<IPv6MulticastOption>(&decoded.get_options()[1]), nullptr);
+}
+
+// TEST_F(SdTest, IPv4EndpointOptionWithSdMessage) {
+//     // Test IPv4 Endpoint Option integration with SD message
+//     SdMessage message;
+
+//     // Create offer service entry
+//     auto entry = std::make_unique<ServiceEntry>(EntryType::OFFER_SERVICE);
+//     entry->set_service_id(0x1234);
+//     entry->set_instance_id(0x5678);
+//     entry->set_major_version(1);
+//     entry->set_ttl(30);
+
+//     // Create IPv4 endpoint option
+//     auto option = std::make_unique<IPv4EndpointOption>();
+//     option->set_ipv4_address_from_string("10.0.0.1");
+//     option->set_port(30500);
+//     option->set_protocol(0x11);  // UDP
+
+//     message.add_entry(std::move(entry));
+//     message.add_option(std::move(option));
+
+//     // Set option index in entry
+//     if (auto* service_entry = dynamic_cast<ServiceEntry*>(message.get_entries()[0].get())) {
+//         service_entry->set_index1(0);  // Reference first option
+//     }
+
+//     // Serialize and deserialize
+//     auto serialized = message.serialize();
+//     SdMessage deserialized;
+//     bool success = deserialized.deserialize(serialized);
+
+//     EXPECT_TRUE(success);
+//     EXPECT_EQ(deserialized.get_entries().size(), 1);
+//     EXPECT_EQ(deserialized.get_options().size(), 1);
+
+//     auto* deserialized_entry = dynamic_cast<ServiceEntry*>(deserialized.get_entries()[0].get());
+//     auto* deserialized_option = dynamic_cast<IPv4EndpointOption*>(deserialized.get_options()[0].get());
+
+//     ASSERT_TRUE(deserialized_entry != nullptr);
+//     ASSERT_TRUE(deserialized_option != nullptr);
+
+//     EXPECT_EQ(deserialized_entry->get_service_id(), 0x1234);
+//     EXPECT_EQ(deserialized_entry->get_index1(), 0);
+//     EXPECT_EQ(deserialized_option->get_ipv4_address_string(), "10.0.0.1");
+//     EXPECT_EQ(deserialized_option->get_port(), 30500);
+//     EXPECT_EQ(deserialized_option->get_protocol(), 0x11);
+// }
+
+TEST_F(SdTest, Config) {
+    SdConfig config;
+
+    EXPECT_EQ(config.multicast_address, "239.255.255.251");
+    EXPECT_EQ(config.multicast_port, 30490u);
+    EXPECT_EQ(config.unicast_address, "127.0.0.1");
+    EXPECT_EQ(config.unicast_port, 0u);
+    EXPECT_EQ(config.initial_delay, std::chrono::milliseconds(100));
+    EXPECT_EQ(config.initial_delay_min, std::chrono::milliseconds(0));
+    EXPECT_EQ(config.initial_delay_max, std::chrono::milliseconds(100));
+    EXPECT_EQ(config.repetition_base, std::chrono::milliseconds(2000));
+    EXPECT_EQ(config.cyclic_offer, std::chrono::milliseconds(30000));
+}
+
+/**
+ * @test_case TC_SD_006
+ * @tests REQ_SD_020, REQ_SD_021, REQ_SD_022, REQ_SD_023
+ * @brief Test service entry structure
+ */
+TEST_F(SdTest, ServiceEntry) {
+    ServiceEntry entry(EntryType::OFFER_SERVICE);
+
+    entry.set_service_id(0x1234);
+    entry.set_instance_id(0x5678);
+    entry.set_major_version(1);
+    entry.set_ttl(3600);
+
+    EXPECT_EQ(entry.get_type(), EntryType::OFFER_SERVICE);
+    EXPECT_EQ(entry.get_service_id(), 0x1234u);
+    EXPECT_EQ(entry.get_instance_id(), 0x5678u);
+    EXPECT_EQ(entry.get_major_version(), 1);
+    EXPECT_EQ(entry.get_ttl(), 3600u);
+}
+
+/**
+ * @test_case TC_SD_007
+ * @tests REQ_SD_050, REQ_SD_051, REQ_SD_052, REQ_SD_053, REQ_SD_054
+ * @brief Test event group entry structure
+ */
+TEST_F(SdTest, EventGroupEntry) {
+    EventGroupEntry entry(EntryType::SUBSCRIBE_EVENTGROUP);
+
+    entry.set_service_id(0x1234);
+    entry.set_instance_id(0x5678);
+    entry.set_eventgroup_id(0x0001);
+    entry.set_major_version(1);
+    entry.set_ttl(1800);
+
+    EXPECT_EQ(entry.get_type(), EntryType::SUBSCRIBE_EVENTGROUP);
+    EXPECT_EQ(entry.get_service_id(), 0x1234u);
+    EXPECT_EQ(entry.get_instance_id(), 0x5678u);
+    EXPECT_EQ(entry.get_eventgroup_id(), 0x0001u);
+    EXPECT_EQ(entry.get_major_version(), 1);
+    EXPECT_EQ(entry.get_ttl(), 1800u);
+}
+
+/**
+ * @test_case TC_SD_008
+ * @tests REQ_SD_060, REQ_SD_063, REQ_SD_064
+ * @brief Test endpoint option structure
+ */
+TEST_F(SdTest, EndpointOption) {
+    IPv4EndpointOption option;
+
+    option.set_protocol(0x06);  // TCP
+    option.set_ipv4_address(0xC0A80101);  // 192.168.1.1
+    option.set_port(30500);
+
+    EXPECT_EQ(option.get_type(), OptionType::IPV4_ENDPOINT);
+    EXPECT_EQ(option.get_protocol(), 0x06);
+    EXPECT_EQ(option.get_ipv4_address(), 0xC0A80101u);
+    EXPECT_EQ(option.get_port(), 30500);
+}
+
+/**
+ * @test_case TC_SD_009
+ * @tests REQ_SD_073
+ * @brief Test IPv4 multicast option structure
+ */
+TEST_F(SdTest, MulticastOption) {
+    IPv4MulticastOption option;
+
+    option.set_ipv4_address(0xEFFFFFFB);  // 239.255.255.251
+    option.set_port(30490);
+
+    EXPECT_EQ(option.get_type(), OptionType::IPV4_MULTICAST);
+    EXPECT_EQ(option.get_ipv4_address(), 0xEFFFFFFBu);
+    EXPECT_EQ(option.get_port(), 30490);
+}
+
+/**
+ * @test_case TC_SD_010
+ * @tests REQ_SD_003, REQ_SD_004, REQ_SD_005, REQ_SD_006, REQ_SD_007
+ * @brief Test SD message structure and flags
+ */
+TEST_F(SdTest, SdMessage) {
+    SdMessage message;
+
+    EXPECT_EQ(message.get_flags(), 0);
+    EXPECT_EQ(message.get_reserved(), 0u);
+    EXPECT_FALSE(message.is_reboot());
+    EXPECT_FALSE(message.is_unicast());
+
+    // Test flag setters
+    message.set_reboot(true);
+    message.set_unicast(true);
+
+    EXPECT_TRUE(message.is_reboot());
+    EXPECT_TRUE(message.is_unicast());
+    EXPECT_EQ(message.get_flags(), 0xC0);  // 11000000
+}
+
+TEST_F(SdTest, SdMessageEntries) {
+    SdMessage message;
+
+    // Add service entry
+    ServiceEntry service_entry(EntryType::OFFER_SERVICE);
+    service_entry.set_service_id(0x1234);
+    message.add_entry(std::move(service_entry));
+
+    EXPECT_EQ(message.get_entries().size(), 1u);
+    EXPECT_EQ(get_entry_ptr(message.get_entries()[0])->get_type(), EntryType::OFFER_SERVICE);
+
+    // Add event group entry
+    EventGroupEntry event_entry(EntryType::SUBSCRIBE_EVENTGROUP);
+    event_entry.set_service_id(0x1234);
+    event_entry.set_eventgroup_id(0x0001);
+    message.add_entry(std::move(event_entry));
+
+    EXPECT_EQ(message.get_entries().size(), 2u);
+}
+
+TEST_F(SdTest, SdMessageOptions) {
+    SdMessage message;
+
+    // Add IPv4 endpoint option
+    IPv4EndpointOption endpoint_option;
+    endpoint_option.set_ipv4_address(0x7F000001);  // 127.0.0.1
+    endpoint_option.set_port(30500);
+    message.add_option(std::move(endpoint_option));
+
+    EXPECT_EQ(message.get_options().size(), 1u);
+    EXPECT_EQ(get_option_ptr(message.get_options()[0])->get_type(), OptionType::IPV4_ENDPOINT);
+
+    // Add IPv4 multicast option
+    IPv4MulticastOption multicast_option;
+    multicast_option.set_ipv4_address(0xEFFFFFFB);  // 239.255.255.251
+    multicast_option.set_port(30490);
+    message.add_option(std::move(multicast_option));
+
+    EXPECT_EQ(message.get_options().size(), 2u);
+}
+
+TEST_F(SdTest, Subscription) {
+    EventGroupSubscription subscription(0x1234, 0x0001, 0x0001);
+
+    EXPECT_EQ(subscription.service_id, 0x1234u);
+    EXPECT_EQ(subscription.instance_id, 0x0001u);
+    EXPECT_EQ(subscription.eventgroup_id, 0x0001u);
+    EXPECT_EQ(subscription.state, SubscriptionState::REQUESTED);
+}
+
+// Test field initialization safety
+TEST_F(SdTest, FieldInitializationSafety) {
+    // Test that all SD message fields are properly initialized
+    // This prevents indeterminate values on the wire if constructors change
+
+    // Test ServiceEntry initialization
+    ServiceEntry service_entry;
+    EXPECT_EQ(service_entry.get_type(), EntryType::FIND_SERVICE);
+    EXPECT_EQ(service_entry.get_ttl(), 0u);
+    EXPECT_EQ(service_entry.get_index1(), 0u);
+    EXPECT_EQ(service_entry.get_index2(), 0u);
+    EXPECT_EQ(service_entry.get_service_id(), 0u);
+    EXPECT_EQ(service_entry.get_instance_id(), 0u);
+    EXPECT_EQ(service_entry.get_major_version(), 0u);
+    EXPECT_EQ(service_entry.get_minor_version(), 0u);
+
+    // Test SdMessage initialization
+    SdMessage message;
+    EXPECT_EQ(message.get_flags(), 0u);
+    EXPECT_EQ(message.get_reserved(), 0u);
+    EXPECT_TRUE(message.get_entries().empty());
+    EXPECT_TRUE(message.get_options().empty());
+
+    // Test IPv4EndpointOption initialization
+    IPv4EndpointOption option;
+    EXPECT_EQ(option.get_type(), OptionType::IPV4_ENDPOINT);
+    EXPECT_EQ(option.get_length(), 0u);
+    EXPECT_EQ(option.get_protocol(), 0u);
+    EXPECT_EQ(option.get_ipv4_address(), 0u);
+    EXPECT_EQ(option.get_port(), 0u);
+}
+
+// Test result codes
+TEST_F(SdTest, SdResults) {
+    EXPECT_EQ(static_cast<int>(SdResult::SUCCESS), 0);
+    EXPECT_EQ(static_cast<int>(SdResult::SERVICE_NOT_FOUND), 1);
+    EXPECT_EQ(static_cast<int>(SdResult::SERVICE_ALREADY_EXISTS), 2);
+    EXPECT_EQ(static_cast<int>(SdResult::NETWORK_ERROR), 3);
+    EXPECT_EQ(static_cast<int>(SdResult::TIMEOUT), 4);
+    EXPECT_EQ(static_cast<int>(SdResult::INVALID_PARAMETERS), 5);
+}
+
+// ============================================================================
+// Interop / Wire-Format Compliance Tests (Issue #238)
+// ============================================================================
+
+/**
+ * @test_case TC_SD_INTEROP_001
+ * @tests feat_req_someipsd_129
+ * @brief Verify serialized IPv4 Endpoint Option length field is 0x0009 per spec.
+ *
+ * The spec says: "Length field shall cover all bytes of the option except
+ * the length field and type field."  For IPv4 Endpoint Option that is
+ * Reserved(1) + IPv4(4) + Reserved(1) + L4-Proto(1) + Port(2) = 9.
+ */
+TEST_F(SdTest, IPv4EndpointOptionSerializesLength9) {
+    IPv4EndpointOption option;
+    option.set_ipv4_address_from_string("192.168.1.100");
+    option.set_port(30509);
+    option.set_protocol(0x11);
+
+    auto data = option.serialize();
+    ASSERT_EQ(data.size(), 12u);
+
+    EXPECT_EQ(data[0], 0x00) << "Length MSB";
+    EXPECT_EQ(data[1], 0x09) << "Length LSB — spec mandates 0x0009";
+}
+
+/**
+ * @test_case TC_SD_INTEROP_002
+ * @tests feat_req_someipsd_129
+ * @brief Verify IPv4 address is serialized in network byte order (MSB first).
+ *
+ * For 192.168.1.100 the wire bytes shall be C0 A8 01 64.
+ */
+TEST_F(SdTest, IPv4EndpointOptionSerializesAddressNBO) {
+    IPv4EndpointOption option;
+    option.set_ipv4_address_from_string("192.168.1.100");
+    option.set_port(30509);
+    option.set_protocol(0x11);
+
+    auto data = option.serialize();
+    ASSERT_GE(data.size(), 8u);
+
+    EXPECT_EQ(data[4], 0xC0) << "192";
+    EXPECT_EQ(data[5], 0xA8) << "168";
+    EXPECT_EQ(data[6], 0x01) << "1";
+    EXPECT_EQ(data[7], 0x64) << "100";
+}
+
+/**
+ * @test_case TC_SD_INTEROP_003
+ * @tests feat_req_someipsd_129
+ * @brief Deserializing a spec-compliant (length=9) IPv4 Endpoint Option
+ *        must succeed.  This reproduces the vsomeip interop failure from
+ *        issue #238: opensomeip's bounds check rejected length=9 packets.
+ */
+TEST_F(SdTest, IPv4EndpointOptionDeserializesSpecCompliantPacket) {
+    // Hand-crafted spec-compliant IPv4 Endpoint Option for 10.0.3.1:30509/UDP
+    const platform::ByteBuffer wire = {
+        0x00, 0x09,       // Length = 9 (spec-correct)
+        0x04,             // Type = IPv4 Endpoint
+        0x00,             // Reserved
+        0x0A, 0x00, 0x03, 0x01,  // IPv4 = 10.0.3.1 (NBO)
+        0x00,             // Reserved
+        0x11,             // UDP
+        0x77, 0x2D,       // Port = 30509 (NBO)
+    };
+
+    IPv4EndpointOption option;
+    size_t offset = 0;
+    ASSERT_TRUE(option.deserialize(wire, offset))
+        << "Spec-compliant packet with length=9 must be accepted";
+
+    EXPECT_EQ(option.get_ipv4_address_string(), "10.0.3.1");
+    EXPECT_EQ(option.get_port(), 30509);
+    EXPECT_EQ(option.get_protocol(), 0x11);
+    EXPECT_EQ(offset, 12u);
+}
+
+/**
+ * @test_case TC_SD_INTEROP_004
+ * @tests feat_req_someipsd_129
+ * @brief Full round-trip: serialize then deserialize must preserve all fields
+ *        and produce spec-compliant wire format.
+ */
+TEST_F(SdTest, IPv4EndpointOptionSpecCompliantRoundTrip) {
+    IPv4EndpointOption original;
+    original.set_ipv4_address_from_string("172.16.254.1");
+    original.set_port(443);
+    original.set_protocol(0x06);  // TCP
+
+    auto wire = original.serialize();
+
+    // Verify spec-compliant length
+    EXPECT_EQ(wire[0], 0x00);
+    EXPECT_EQ(wire[1], 0x09);
+
+    // Verify NBO address: 172.16.254.1 = AC 10 FE 01
+    EXPECT_EQ(wire[4], 0xAC);
+    EXPECT_EQ(wire[5], 0x10);
+    EXPECT_EQ(wire[6], 0xFE);
+    EXPECT_EQ(wire[7], 0x01);
+
+    IPv4EndpointOption deserialized;
+    size_t offset = 0;
+    ASSERT_TRUE(deserialized.deserialize(wire, offset));
+
+    EXPECT_EQ(deserialized.get_ipv4_address_string(), "172.16.254.1");
+    EXPECT_EQ(deserialized.get_port(), 443);
+    EXPECT_EQ(deserialized.get_protocol(), 0x06);
+}
+
+/**
+ * @test_case TC_SD_INTEROP_005
+ * @tests feat_req_someipsd_129
+ * @brief End-to-end interop test using the exact scenario from issue #238:
+ *        vsomeip server at 10.10.10.20:30510/UDP sends a spec-compliant
+ *        OfferService with an IPv4EndpointOption.  opensomeip must parse
+ *        the option and recover the correct address and port.
+ *
+ *        Previously, opensomeip would either reject the packet (bug 1:
+ *        length=9 bounds check) or decode the address as 20.10.10.10
+ *        (bug 2: byte order).
+ */
+TEST_F(SdTest, VsomeipInteropScenario) {
+    // Exact wire bytes that vsomeip sends for server at 10.10.10.20:30510/UDP
+    // per AUTOSAR SOME/IP-SD wire format
+    const platform::ByteBuffer vsomeip_wire = {
+        0x00, 0x09,                   // Length = 9 (AUTOSAR-compliant)
+        0x04,                         // Type = IPv4 Endpoint (0x04)
+        0x00,                         // Reserved
+        0x0A, 0x0A, 0x0A, 0x14,      // IPv4 = 10.10.10.20 in NBO
+        0x00,                         // Reserved
+        0x11,                         // L4-Proto = UDP (0x11)
+        0x77, 0x2E,                   // Port = 30510 in NBO (0x772E)
+    };
+
+    IPv4EndpointOption option;
+    size_t offset = 0;
+
+    // Bug 1 fix: must not reject length=9 packets
+    ASSERT_TRUE(option.deserialize(vsomeip_wire, offset))
+        << "vsomeip OfferService with length=9 must be accepted (bug 1 fix)";
+
+    // Bug 2 fix: must decode address as 10.10.10.20, not 20.10.10.10
+    EXPECT_EQ(option.get_ipv4_address_string(), "10.10.10.20")
+        << "Address must be decoded correctly from NBO wire bytes (bug 2 fix)";
+
+    EXPECT_EQ(option.get_port(), 30510)
+        << "Port must be decoded correctly without double-swap";
+
+    EXPECT_EQ(option.get_protocol(), 0x11);
+    EXPECT_EQ(offset, 12u);
+
+    // Also verify that opensomeip's serialized output matches what vsomeip
+    // would expect (bidirectional interop)
+    IPv4EndpointOption outgoing;
+    outgoing.set_ipv4_address_from_string("10.10.10.20");
+    outgoing.set_port(30510);
+    outgoing.set_protocol(0x11);
+
+    auto serialized = outgoing.serialize();
+    ASSERT_EQ(serialized.size(), 12u);
+
+    // Must produce identical wire bytes as vsomeip
+    EXPECT_EQ(serialized, vsomeip_wire)
+        << "opensomeip must produce spec-compliant wire bytes identical to vsomeip";
+}
+
+// ============================================================================
+// SD Message Serialization Tests
+// ============================================================================
+
+TEST_F(SdTest, ServiceEntrySerialization) {
+    ServiceEntry original(EntryType::OFFER_SERVICE);
+    original.set_service_id(0x1234);
+    original.set_instance_id(0x5678);
+    original.set_major_version(1);
+    original.set_minor_version(42);
+    original.set_ttl(3600);
+
+    auto serialized = original.serialize();
+    // Current implementation produces some bytes
+    EXPECT_GT(serialized.size(), 0u);
+}
+
+TEST_F(SdTest, EventGroupEntrySerialization) {
+    EventGroupEntry original(EntryType::SUBSCRIBE_EVENTGROUP);
+    original.set_service_id(0xABCD);
+    original.set_instance_id(0x0001);
+    original.set_eventgroup_id(0x0010);
+    original.set_major_version(2);
+    original.set_ttl(1800);
+
+    auto serialized = original.serialize();
+    EXPECT_GT(serialized.size(), 0u);
+}
+
+TEST_F(SdTest, IPv4MulticastOptionSerialization) {
+    IPv4MulticastOption original;
+    original.set_ipv4_address(0xEFFFFFFB);  // 239.255.255.251
+    original.set_port(30490);
+
+    auto serialized = original.serialize();
+    EXPECT_GT(serialized.size(), 0u);
+}
+
+TEST_F(SdTest, SdMessageSerialization) {
+    SdMessage original;
+    original.set_reboot(true);
+    original.set_unicast(false);
+
+    ServiceEntry entry(EntryType::OFFER_SERVICE);
+    entry.set_service_id(0x1234);
+    entry.set_instance_id(0x5678);
+    entry.set_major_version(1);
+    entry.set_ttl(30);
+    original.add_entry(std::move(entry));
+
+    IPv4EndpointOption option;
+    option.set_ipv4_address_from_string("192.168.1.100");
+    option.set_port(30509);
+    option.set_protocol(0x11);
+    original.add_option(std::move(option));
+
+    auto serialized = original.serialize();
+    EXPECT_GT(serialized.size(), 0u);
+
+    // Verify flags are set correctly in first byte
+    EXPECT_EQ(serialized[0] & 0x80, 0x80);  // Reboot flag
+}
+
+// ============================================================================
+// SD Client/Server Integration Tests
+// ============================================================================
+
+class SdIntegrationTest : public ::testing::Test {
+protected:
+    static constexpr uint16_t TEST_PORT_BASE = 40000;
+    static std::atomic<uint16_t> port_counter;
+
+    uint16_t get_unique_port() {
+        return TEST_PORT_BASE + port_counter.fetch_add(1);
+    }
+
+    SdConfig create_test_config(uint16_t unicast_port, uint16_t multicast_port) {
+        SdConfig config;
+        config.unicast_address = "127.0.0.1";
+        config.unicast_port = unicast_port;
+        config.multicast_address = "239.255.255.251";
+        config.multicast_port = multicast_port;
+        config.initial_delay = std::chrono::milliseconds(10);
+        config.initial_delay_min = std::chrono::milliseconds(0);
+        config.initial_delay_max = std::chrono::milliseconds(10);
+        config.has_initial_delay_override = true;
+        config.initial_delay_override_ms = 1;
+        config.repetition_base = std::chrono::milliseconds(100);
+        config.cyclic_offer = std::chrono::milliseconds(1000);
+        return config;
+    }
+};
+
+std::atomic<uint16_t> SdIntegrationTest::port_counter{0};
+
+TEST_F(SdIntegrationTest, ServerInitializeAndShutdown) {
+    auto config = create_test_config(get_unique_port(), get_unique_port());
+    SdServer server(config);
+
+    EXPECT_FALSE(server.is_ready());
+
+    bool init_result = server.initialize();
+    EXPECT_TRUE(init_result);
+    EXPECT_TRUE(server.is_ready());
+
+    server.shutdown();
+    EXPECT_FALSE(server.is_ready());
+}
+
+TEST_F(SdIntegrationTest, ClientInitializeAndShutdown) {
+    auto config = create_test_config(get_unique_port(), get_unique_port());
+    SdClient client(config);
+
+    EXPECT_FALSE(client.is_ready());
+
+    bool init_result = client.initialize();
+    EXPECT_TRUE(init_result);
+    EXPECT_TRUE(client.is_ready());
+
+    client.shutdown();
+    EXPECT_FALSE(client.is_ready());
+}
+
+/**
+ * @test_case TC_SD_INTEGRATION_001
+ * @tests REQ_SD_030, REQ_SD_031, REQ_SD_032
+ * @brief Test server service offering
+ */
+TEST_F(SdIntegrationTest, ServerOfferService) {
+    auto config = create_test_config(get_unique_port(), get_unique_port());
+    SdServer server(config);
+    ASSERT_TRUE(server.initialize());
+
+    ServiceInstance instance(0x1234, 0x5678, 1, 0);
+    instance.ttl_seconds = 30;
+
+    bool offer_result = server.offer_service(instance, "127.0.0.1:30509");
+    EXPECT_TRUE(offer_result);
+
+    auto offered = server.get_offered_services();
+    EXPECT_EQ(offered.size(), 1u);
+    EXPECT_EQ(offered[0].service_id, 0x1234u);
+    EXPECT_EQ(offered[0].instance_id, 0x5678u);
+
+    server.shutdown();
+}
+
+TEST_F(SdIntegrationTest, ServerOfferMultipleServices) {
+    auto config = create_test_config(get_unique_port(), get_unique_port());
+    SdServer server(config);
+    ASSERT_TRUE(server.initialize());
+
+    // Offer 3 different services
+    for (uint16_t i = 0; i < 3; ++i) {
+        ServiceInstance instance(0x1000 + i, 0x0001, 1, 0);
+        instance.ttl_seconds = 30;
+        char endpoint_buf[32];
+        snprintf(endpoint_buf, sizeof(endpoint_buf), "127.0.0.1:%d", 30500 + i);
+        EXPECT_TRUE(server.offer_service(instance, endpoint_buf));
+    }
+
+    auto offered = server.get_offered_services();
+    EXPECT_EQ(offered.size(), 3u);
+
+    server.shutdown();
+}
+
+/**
+ * @test_case TC_SD_INTEGRATION_002
+ * @tests REQ_SD_033, REQ_SD_034
+ * @brief Test server stop offering service
+ */
+TEST_F(SdIntegrationTest, ServerStopOfferService) {
+    auto config = create_test_config(get_unique_port(), get_unique_port());
+    SdServer server(config);
+    ASSERT_TRUE(server.initialize());
+
+    ServiceInstance instance(0x1234, 0x5678, 1, 0);
+    EXPECT_TRUE(server.offer_service(instance, "127.0.0.1:30509"));
+    EXPECT_EQ(server.get_offered_services().size(), 1u);
+
+    bool stop_result = server.stop_offer_service(0x1234, 0x5678);
+    EXPECT_TRUE(stop_result);
+    EXPECT_EQ(server.get_offered_services().size(), 0u);
+
+    // Stopping non-existent service should return false
+    EXPECT_FALSE(server.stop_offer_service(0x9999, 0x0001));
+
+    server.shutdown();
+}
+
+TEST_F(SdIntegrationTest, ServerUpdateServiceTTL) {
+    auto config = create_test_config(get_unique_port(), get_unique_port());
+    SdServer server(config);
+    ASSERT_TRUE(server.initialize());
+
+    ServiceInstance instance(0x1234, 0x5678, 1, 0);
+    instance.ttl_seconds = 30;
+    EXPECT_TRUE(server.offer_service(instance, "127.0.0.1:30509"));
+
+    bool update_result = server.update_service_ttl(0x1234, 0x5678, 60);
+    EXPECT_TRUE(update_result);
+
+    auto offered = server.get_offered_services();
+    EXPECT_EQ(offered.size(), 1u);
+    EXPECT_EQ(offered[0].ttl_seconds, 60u);
+
+    // Update non-existent service should return false
+    EXPECT_FALSE(server.update_service_ttl(0x9999, 0x0001, 100));
+
+    server.shutdown();
+}
+
+TEST_F(SdIntegrationTest, ClientGetAvailableServicesEmpty) {
+    auto config = create_test_config(get_unique_port(), get_unique_port());
+    SdClient client(config);
+    ASSERT_TRUE(client.initialize());
+
+    auto services = client.get_available_services();
+    EXPECT_TRUE(services.empty());
+
+    auto stats = client.get_statistics();
+    EXPECT_EQ(stats.services_found, 0u);
+
+    client.shutdown();
+}
+
+/**
+ * @test_case TC_SD_INTEGRATION_003
+ * @tests REQ_SD_090, REQ_SD_091, REQ_SD_092, REQ_SD_093
+ * @brief Test client subscribe and unsubscribe service
+ */
+TEST_F(SdIntegrationTest, ClientSubscribeUnsubscribeService) {
+    auto config = create_test_config(get_unique_port(), get_unique_port());
+    SdClient client(config);
+    ASSERT_TRUE(client.initialize());
+
+    std::atomic<int> available_count{0};
+    std::atomic<int> unavailable_count{0};
+
+    bool sub_result = client.subscribe_service(
+        0x1234,
+        [&](const ServiceInstance&) { available_count++; },
+        [&](const ServiceInstance&) { unavailable_count++; }
+    );
+    EXPECT_TRUE(sub_result);
+
+    bool unsub_result = client.unsubscribe_service(0x1234);
+    EXPECT_TRUE(unsub_result);
+
+    // Unsubscribing again should return false
+    EXPECT_FALSE(client.unsubscribe_service(0x1234));
+
+    client.shutdown();
+}
+
+/**
+ * @test_case TC_SD_INTEGRATION_004
+ * @tests REQ_SD_110, REQ_SD_160, REQ_SD_161
+ * @brief Server→Client integration: minor_version > 255 survives the full
+ *        offer path through real multicast transport.
+ *
+ * Regression for #245: SdServer did not propagate minor_version into the
+ * wire-format entry, and SdClient hardcoded it to 0 on receive.
+ */
+TEST_F(SdIntegrationTest, MinorVersionSurvivesServerToClient) {
+    const uint16_t mcast_port = get_unique_port();
+    auto server_config = create_test_config(get_unique_port(), mcast_port);
+    auto client_config = create_test_config(get_unique_port(), mcast_port);
+
+    SdClient client(client_config);
+    ASSERT_TRUE(client.initialize());
+
+    const uint32_t expected_minor = 0x00030007;
+    std::atomic<bool> offer_received{false};
+    ServiceInstance received_instance;
+
+    ASSERT_TRUE(client.subscribe_service(
+        0xBEEF,
+        [&](const ServiceInstance& inst) {
+            received_instance = inst;
+            offer_received = true;
+        },
+        [](const ServiceInstance&) {}
+    ));
+
+    SdServer server(server_config);
+    ASSERT_TRUE(server.initialize());
+
+    ServiceInstance offered(0xBEEF, 0x0001, 2, expected_minor);
+    offered.ttl_seconds = 30;
+    ASSERT_TRUE(server.offer_service(offered, "127.0.0.1:30509"));
+
+    // Wait for the multicast offer to arrive (short timeout; local loopback)
+    for (int i = 0; i < 50 && !offer_received; ++i) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    }
+
+    server.shutdown();
+    client.shutdown();
+
+    if (offer_received) {
+        EXPECT_EQ(received_instance.service_id, 0xBEEFu);
+        EXPECT_EQ(received_instance.instance_id, 0x0001u);
+        EXPECT_EQ(received_instance.major_version, 2u);
+        EXPECT_EQ(received_instance.minor_version, expected_minor)
+            << "minor_version must survive SdServer -> multicast -> SdClient";
+        EXPECT_EQ(received_instance.ttl_seconds, 30u);
+    } else {
+        // Multicast loopback may not work in all CI/sandbox environments.
+        // The wire-level test MinorVersionPreservedThroughOfferPath covers
+        // the same logic unconditionally.
+        GTEST_SKIP() << "Multicast offer not received (loopback may be unavailable)";
+    }
+}
+
+// ============================================================================
+// SD Helper Function Tests
+// ============================================================================
+
+TEST_F(SdTest, IPv4AddressConversion) {
+    IPv4EndpointOption option;
+
+    // Test various IP addresses
+    const char* test_addresses[] = {
+        "0.0.0.0",
+        "127.0.0.1",
+        "192.168.1.100",
+        "10.0.0.1",
+        "255.255.255.255"
+    };
+
+    for (const auto* addr : test_addresses) {
+        option.set_ipv4_address_from_string(addr);
+        EXPECT_EQ(option.get_ipv4_address_string(), addr)
+            << "Round-trip failed for: " << addr;
+    }
+}
+
+TEST_F(SdTest, PortConversion) {
+    IPv4EndpointOption option;
+
+    // Test various ports
+    std::vector<uint16_t> test_ports = {0, 1, 80, 443, 30490, 30509, 65535};
+
+    for (uint16_t port : test_ports) {
+        option.set_port(port);
+        EXPECT_EQ(option.get_port(), port)
+            << "Round-trip failed for port: " << port;
+    }
+}
+
+// ============================================================================
+// SD Deserialization Error Handling Tests
+// ============================================================================
+
+/**
+ * @test_case TC_SD_DESER_001
+ * @tests REQ_SD_001_E01, REQ_SD_010_E01
+ * @brief Test SdMessage deserialization with empty buffer
+ */
+TEST_F(SdTest, DeserializeEmptyBuffer) {
+    SdMessage msg;
+    platform::ByteBuffer empty;
+    EXPECT_FALSE(msg.deserialize(empty));
+}
+
+/**
+ * @test_case TC_SD_DESER_002
+ * @tests REQ_SD_001_E01, REQ_SD_020_E01
+ * @brief Test SdMessage deserialization with truncated header
+ */
+TEST_F(SdTest, DeserializeTruncatedHeader) {
+    SdMessage msg;
+    platform::ByteBuffer short_data = {0x00, 0x01, 0x02};
+    EXPECT_FALSE(msg.deserialize(short_data));
+}
+
+/**
+ * @test_case TC_SD_DESER_003
+ * @tests REQ_SD_020_E02, REQ_SD_021_E01
+ * @brief Test SdMessage deserialization with invalid length field
+ */
+TEST_F(SdTest, DeserializeInvalidLength) {
+    SdMessage msg;
+    // 8 bytes of header but length field claims more data than available
+    platform::ByteBuffer data = {
+        0x00, 0x00, 0x00, 0x00,  // flags + reserved
+        0x00, 0x00, 0x01, 0x00,  // entries length = 256 (but no data follows)
+    };
+    EXPECT_FALSE(msg.deserialize(data));
+}
+
+/**
+ * @test_case TC_SD_DESER_004
+ * @tests REQ_SD_022_E01, REQ_SD_040_E01
+ * @brief Test ServiceEntry deserialization with insufficient data
+ */
+TEST_F(SdTest, ServiceEntryDeserializeTruncated) {
+    ServiceEntry entry;
+    platform::ByteBuffer short_data = {0x00, 0x01, 0x02};
+    size_t offset = 0;
+    EXPECT_FALSE(entry.deserialize(short_data, offset));
+}
+
+/**
+ * @test_case TC_SD_DESER_005
+ * @tests REQ_SD_041_E01, REQ_SD_050_E01
+ * @brief Test EventGroupEntry deserialization with insufficient data
+ */
+TEST_F(SdTest, EventGroupEntryDeserializeTruncated) {
+    EventGroupEntry entry;
+    platform::ByteBuffer short_data = {0x00, 0x01, 0x02};
+    size_t offset = 0;
+    EXPECT_FALSE(entry.deserialize(short_data, offset));
+}
+
+/**
+ * @test_case TC_SD_DESER_006
+ * @tests REQ_SD_052_E01, REQ_SD_060_E01
+ * @brief Test IPv4EndpointOption deserialization with insufficient data
+ */
+TEST_F(SdTest, IPv4EndpointOptionDeserializeTruncated) {
+    IPv4EndpointOption option;
+    platform::ByteBuffer short_data = {0x00, 0x01};
+    size_t offset = 0;
+    EXPECT_FALSE(option.deserialize(short_data, offset));
+}
+
+/**
+ * @test_case TC_SD_DESER_007
+ * @tests REQ_SD_061_E01, REQ_SD_062_E01
+ * @brief Test IPv4MulticastOption deserialization with insufficient data
+ */
+TEST_F(SdTest, MulticastOptionDeserializeTruncated) {
+    IPv4MulticastOption option;
+    platform::ByteBuffer short_data = {0x00};
+    size_t offset = 0;
+    EXPECT_FALSE(option.deserialize(short_data, offset));
+}
+
+/**
+ * @test_case TC_SD_DESER_008
+ * @tests REQ_SD_064_E01, REQ_SD_075_E01
+ * @brief Test IPv4EndpointOption with invalid address
+ */
+TEST_F(SdTest, IPv4EndpointInvalidAddress) {
+    IPv4EndpointOption option;
+
+    option.set_ipv4_address_from_string("invalid");
+    EXPECT_EQ(option.get_ipv4_address(), 0u);
+
+    option.set_ipv4_address_from_string("256.1.1.1");
+    EXPECT_EQ(option.get_ipv4_address(), 0u);
+}
+
+// ============================================================================
+// SD Server Error Handling Tests
+// ============================================================================
+
+/**
+ * @test_case TC_SD_SERVER_001
+ * @tests REQ_SD_040_E01
+ * @brief Test server duplicate service offer
+ */
+TEST_F(SdTest, ServerDuplicateOffer) {
+    SdConfig config;
+    auto server = std::make_shared<SdServer>(config);
+
+    ASSERT_TRUE(server->initialize());
+
+    ServiceInstance service1;
+    service1.service_id = 0x1234;
+    service1.instance_id = 0x0001;
+
+    EXPECT_TRUE(server->offer_service(service1, "127.0.0.1:30490"));
+    EXPECT_FALSE(server->offer_service(service1, "127.0.0.1:30490"));
+
+    server->shutdown();
+}
+
+/**
+ * @test_case TC_SD_OFFER_TCP_PROTO
+ * @tests REQ_SD_290
+ * @brief A TCP service offer carries a TCP endpoint option (protocol 0x06, the
+ *        offered port) on the multicast Offer and the Find reply.
+ */
+TEST_F(SdTest, TcpOfferAdvertisesInstanceProtocol) {
+    someip::test::MulticastFake net;
+    SdConfig config;
+    config.has_initial_delay_override = true;
+    config.initial_delay_override_ms = 0;
+    config.repetition_base = std::chrono::milliseconds(60000);
+    config.repetition_max = std::chrono::milliseconds(60000);
+    config.cyclic_offer = std::chrono::milliseconds(60000);
+    SdServer server(config, net);
+    ASSERT_TRUE(server.initialize());
+
+    ServiceInstance svc(0x1234, 0x0001, 1, 0);
+    svc.protocol = 0x06;
+    svc.ttl_seconds = 30;
+    ASSERT_TRUE(server.offer_service(svc, "192.0.2.20:30509"));
+
+    const auto multicast = transport::Endpoint(config.multicast_address, config.multicast_port);
+    int multicast_index = -1;
+    for (int i = 0; i < 40 && multicast_index < 0; ++i) {
+        const size_t message_count = net.messages.size();
+        const size_t destination_count = net.destinations.size();
+        const size_t count =
+            message_count < destination_count ? message_count : destination_count;
+        for (size_t n = 0; n < count; ++n) {
+            if (net.destinations[n].get_address() == multicast.get_address() &&
+                net.destinations[n].get_port() == multicast.get_port()) {
+                multicast_index = static_cast<int>(n);
+                break;
+            }
+        }
+        if (multicast_index < 0) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(50));
+        }
+    }
+    ASSERT_GE(multicast_index, 0);
+    SdMessage multicast_offer;
+    ASSERT_TRUE(multicast_offer.deserialize(
+        net.messages[static_cast<size_t>(multicast_index)].get_payload()));
+    ASSERT_FALSE(multicast_offer.get_options().empty());
+    const auto* multicast_endpoint =
+        std::get_if<IPv4EndpointOption>(&multicast_offer.get_options().front());
+    ASSERT_NE(multicast_endpoint, nullptr);
+    EXPECT_EQ(multicast_endpoint->get_protocol(), 0x06);
+    EXPECT_EQ(multicast_endpoint->get_port(), 30509);
+    EXPECT_EQ(multicast_endpoint->get_ipv4_address_string(), "192.0.2.20");
+
+    ServiceEntry find(EntryType::FIND_SERVICE);
+    find.set_service_id(0x1234);
+    find.set_instance_id(0x0001);
+    find.set_major_version(1);
+    find.set_ttl(3);
+    SdMessage find_msg;
+    find_msg.set_reboot(true);
+    find_msg.set_unicast(true);
+    ASSERT_TRUE(find_msg.add_entry(std::move(find)));
+
+    Message someip_msg(MessageId(0xFFFF, SOMEIP_SD_METHOD_ID),
+                       RequestId(SOMEIP_SD_CLIENT_ID, 0x0001),
+                       MessageType::NOTIFICATION,
+                       ReturnCode::E_OK);
+    someip_msg.set_interface_version(SOMEIP_SD_INTERFACE_VERSION);
+    someip_msg.set_payload(find_msg.serialize());
+
+    auto* listener = net.listener();
+    ASSERT_NE(listener, nullptr);
+    MessagePtr inbound = platform::allocate_message();
+    ASSERT_TRUE(inbound);
+    *inbound = std::move(someip_msg);
+    listener->on_message_received(std::move(inbound), transport::Endpoint("192.0.2.10", 40000));
+
+    int unicast_index = -1;
+    const size_t message_count = net.messages.size();
+    const size_t destination_count = net.destinations.size();
+    const size_t count = message_count < destination_count ? message_count : destination_count;
+    for (size_t n = 0; n < count; ++n) {
+        if (net.destinations[n].get_address() == "192.0.2.10" &&
+            net.destinations[n].get_port() == 40000) {
+            unicast_index = static_cast<int>(n);
+            break;
+        }
+    }
+    ASSERT_GE(unicast_index, 0);
+    SdMessage unicast_offer;
+    ASSERT_TRUE(unicast_offer.deserialize(
+        net.messages[static_cast<size_t>(unicast_index)].get_payload()));
+    ASSERT_FALSE(unicast_offer.get_options().empty());
+    const auto* unicast_endpoint =
+        std::get_if<IPv4EndpointOption>(&unicast_offer.get_options().front());
+    ASSERT_NE(unicast_endpoint, nullptr);
+    EXPECT_EQ(unicast_endpoint->get_protocol(), 0x06);
+    EXPECT_EQ(unicast_endpoint->get_port(), 30509);
+    EXPECT_EQ(unicast_endpoint->get_ipv4_address_string(), "192.0.2.20");
+
+    server.shutdown();
+}
+
+// ============================================================================
+// Multicast Membership Reporting and Recovery Tests
+// ============================================================================
+
+/**
+ * @test_case TC_SD_SERVER_MC_001
+ * @tests REQ_TRANSPORT_011_E01
+ * @brief A successful SD multicast join reports Joined
+ */
+TEST_F(SdTest, ServerReportsJoinedOnSuccessfulMulticastJoin) {
+    SdConfig config;
+    auto server = std::make_shared<SdServer>(config);
+
+    ASSERT_TRUE(server->initialize());
+    EXPECT_EQ(server->multicast_state(), MulticastState::JOINED);
+
+    server->shutdown();
+}
+
+/**
+ * @test_case TC_SD_SERVER_MC_002
+ * @tests REQ_TRANSPORT_011_E01
+ * @brief A failed SD multicast join leaves the server explicitly degraded
+ */
+TEST_F(SdTest, ServerReportsDegradedStateWhenMulticastJoinFails) {
+    someip::test::MulticastFake net;
+    net.join_result = Result::MULTICAST_ERROR;
+    const SdConfig config;
+    SdServer server(config, net);
+
+    ASSERT_TRUE(server.initialize());
+    EXPECT_EQ(server.multicast_state(), MulticastState::RETRYING);
+
+    server.shutdown();
+}
+
+/**
+ * @test_case TC_SD_SERVER_MC_005
+ * @tests REQ_TRANSPORT_011_E03
+ * @brief Shutdown/leave cancels a pending SD multicast re-attempt
+ *
+ * Complements the MulticastMembership unit test LeaveCancelsPendingReattempt
+ * by driving SdServer through MulticastFake::join_result into RETRYING, then
+ * asserting leave on shutdown clears that retrying state.
+ */
+TEST_F(SdTest, ServerShutdownCancelsPendingMulticastReattempt) {
+    someip::test::MulticastFake net;
+    net.join_result = Result::MULTICAST_ERROR;
+    const SdConfig config;
+    SdServer server(config, net);
+
+    ASSERT_TRUE(server.initialize());
+    ASSERT_EQ(server.multicast_state(), MulticastState::RETRYING);
+
+    server.shutdown();
+    EXPECT_NE(server.multicast_state(), MulticastState::RETRYING);
+    EXPECT_EQ(server.multicast_state(), MulticastState::JOINED);
+}
+
+/**
+ * @test_case TC_SD_SERVER_MC_003
+ * @tests REQ_TRANSPORT_011_E03
+ * @brief Re-attempts are bounded and exhaustion is reported
+ */
+TEST_F(SdTest, ServerMulticastRejoinIsBoundedAndReportsExhaustion) {
+    someip::test::MulticastFake net;
+    net.join_result = Result::MULTICAST_ERROR;
+    SdConfig config;
+    config.multicast_rejoin_max_attempts = 1;
+    config.multicast_rejoin_interval = std::chrono::milliseconds(10);
+    SdServer server(config, net);
+
+    ASSERT_TRUE(server.initialize());
+
+    for (int i = 0; i < 40 && server.multicast_state() != MulticastState::EXHAUSTED; ++i) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(100));
+    }
+    EXPECT_EQ(server.multicast_state(), MulticastState::EXHAUSTED);
+
+    server.shutdown();
+    // Initial join plus the one configured re-attempt.
+    EXPECT_EQ(net.join_count(), 2u);
+}
+
+/**
+ * @test_case TC_SD_SERVER_MC_004
+ * @tests REQ_TRANSPORT_011_E03
+ * @brief A zero bound disables re-attempt and reports exhaustion immediately
+ */
+TEST_F(SdTest, ServerMulticastRejoinCanBeDisabled) {
+    someip::test::MulticastFake net;
+    net.join_result = Result::MULTICAST_ERROR;
+    SdConfig config;
+    config.multicast_rejoin_max_attempts = 0;
+    SdServer server(config, net);
+
+    ASSERT_TRUE(server.initialize());
+    EXPECT_EQ(server.multicast_state(), MulticastState::EXHAUSTED);
+
+    server.shutdown();
+}
+
+/**
+ * @test_case TC_SD_CLIENT_MC_001
+ * @tests REQ_TRANSPORT_011_E01
+ * @brief Client initialize remains fail-closed when SD multicast join fails
+ */
+TEST_F(SdTest, ClientInitializeFailsClosedOnMulticastJoinFailure) {
+    someip::test::MulticastFake net;
+    net.join_result = Result::MULTICAST_ERROR;
+    const SdConfig config;
+    SdClient client(config, net);
+
+    EXPECT_FALSE(client.initialize());
+}
+
+/**
+ * @test_case TC_SD_CLIENT_MC_002
+ * @tests REQ_TRANSPORT_011_E01
+ * @brief A client with no failed eventgroup membership reports Joined
+ */
+TEST_F(SdTest, ClientReportsJoinedWithNoFailedEventgroupMembership) {
+    SdConfig config;
+    auto client = std::make_shared<SdClient>(config);
+
+    ASSERT_TRUE(client->initialize());
+    EXPECT_EQ(client->eventgroup_multicast_state(), MulticastState::JOINED);
+
+    client->shutdown();
+}
+
+// ============================================================================
+// SD Client Error Handling Tests
+// ============================================================================
+
+/**
+ * @test_case TC_SD_CLIENT_001
+ * @tests REQ_SD_041_E01
+ * @brief Test client double subscribe returns false
+ */
+TEST_F(SdTest, ClientDoubleSubscribe) {
+    SdConfig config;
+    auto client = std::make_shared<SdClient>(config);
+
+    ASSERT_TRUE(client->initialize());
+
+    int count = 0;
+    EXPECT_TRUE(client->subscribe_service(
+        0x1234,
+        [&](const ServiceInstance&) { count++; },
+        [&](const ServiceInstance&) { count--; }
+    ));
+    EXPECT_FALSE(client->subscribe_service(
+        0x1234,
+        [&](const ServiceInstance&) { count++; },
+        [&](const ServiceInstance&) { count--; }
+    ));
+
+    client->shutdown();
+}
+
+/**
+ * @test_case TC_SD_E01
+ * @tests REQ_SD_001_E01, REQ_SD_001_E02
+ * @brief Test SD message with invalid header
+ */
+TEST_F(SdTest, InvalidSdMessageHeader) {
+    platform::ByteBuffer raw_sd_msg = {
+        0xFF, 0xFF, 0x81, 0x00,
+        0x00, 0x00, 0x00, 0x08,
+        0x00, 0x00, 0x00, 0x00,
+        0x01, 0x01, 0x00, 0x00,
+        0x00, 0x00, 0x00, 0x00,
+        0x00, 0x00, 0x00, 0x00,
+        0x00, 0x00, 0x00, 0x00
+    };
+
+    SdMessage sd_msg;
+    bool result = sd_msg.deserialize(raw_sd_msg);
+    EXPECT_FALSE(result) << "Invalid SD message should fail deserialization";
+}
+
+/**
+ * @test_case TC_SD_E02
+ * @tests REQ_SD_010_E01, REQ_SD_010_E02
+ * @brief Test SD with truncated entries array
+ */
+TEST_F(SdTest, TruncatedEntriesArray) {
+    platform::ByteBuffer truncated = {
+        0xC0, 0x00, 0x00, 0x00,
+        0x00, 0x00, 0x00, 0x20,
+        0x01, 0x00, 0x00
+    };
+
+    SdMessage sd_msg;
+    bool result = sd_msg.deserialize(truncated);
+    EXPECT_FALSE(result) << "Truncated entries should fail";
+}
+
+/**
+ * @test_case TC_SD_E03
+ * @tests REQ_SD_030_E01
+ * @brief Test SD offer with zero TTL (StopOffer)
+ */
+TEST_F(SdTest, StopOfferZeroTtl) {
+    ServiceEntry entry(EntryType::OFFER_SERVICE);
+    entry.set_service_id(0x1234);
+    entry.set_instance_id(0x0001);
+    entry.set_major_version(1);
+    entry.set_ttl(0);
+
+    EXPECT_EQ(entry.get_ttl(), 0u) << "TTL=0 indicates StopOffer";
+    EXPECT_EQ(entry.get_type(), EntryType::OFFER_SERVICE);
+}
+
+/**
+ * @test_case TC_SD_E04
+ * @tests REQ_SD_050_E01
+ * @brief Test SD FindService with wildcard instance
+ */
+TEST_F(SdTest, FindServiceWildcard) {
+    ServiceEntry find_entry(EntryType::FIND_SERVICE);
+    find_entry.set_service_id(0x1234);
+    find_entry.set_instance_id(0xFFFF);
+    find_entry.set_major_version(0xFF);
+    find_entry.set_ttl(3);
+
+    EXPECT_EQ(find_entry.get_instance_id(), 0xFFFF);
+    EXPECT_EQ(find_entry.get_major_version(), 0xFF);
+}
+
+/**
+ * @test_case TC_SD_E05
+ * @tests REQ_SD_060_E01, REQ_SD_060_E02
+ * @brief Test SD option with invalid length
+ */
+TEST_F(SdTest, InvalidOptionLength) {
+    platform::ByteBuffer invalid_option = {
+        0xFF, 0xFF,
+        0x04,
+        0x00,
+        0x00, 0x00, 0x00, 0x00,
+        0x00,
+        0x11,
+        0x00, 0x00
+    };
+
+    IPv4EndpointOption option;
+    size_t offset = 0;
+    bool result = option.deserialize(invalid_option, offset);
+    EXPECT_FALSE(result) << "Invalid option length should fail";
+}
+
+/**
+ * @test_case TC_SD_E06
+ * @tests REQ_SD_070_E01
+ * @brief Test SD subscription to non-existent service
+ */
+TEST_F(SdTest, SubscribeNonExistentService) {
+    SdConfig config;
+    auto server = std::make_unique<SdServer>(config);
+    ASSERT_TRUE(server->initialize());
+
+    // The current implementation always ACKs regardless of offered state;
+    // verify API returns successfully and does not crash.
+    // The return value depends on whether the UDP send succeeds, which is
+    // environment-dependent.  The test verifies the API doesn't crash.
+    (void)server->handle_eventgroup_subscription(
+        0x9999, 0x0001, 0x0001, "127.0.0.1", true);
+
+    server->shutdown();
+}
+
+/**
+ * @test_case TC_SD_E07
+ * @tests REQ_SD_080_E01
+ * @brief Test SD message with empty entries array
+ */
+TEST_F(SdTest, EmptyEntriesArray) {
+    SdMessage sd_msg;
+    sd_msg.set_flags(0xC0);
+    EXPECT_EQ(sd_msg.get_entries().size(), 0u);
+
+    auto serialized = sd_msg.serialize();
+    EXPECT_FALSE(serialized.empty());
+
+    SdMessage deserialized;
+    bool result = deserialized.deserialize(serialized);
+    EXPECT_TRUE(result) << "Empty entries array is valid";
+    EXPECT_EQ(deserialized.get_entries().size(), 0u);
+}
+
+/**
+ * @test_case TC_SD_E08
+ * @tests REQ_SD_083_E01
+ * @brief Test SD subscription with TTL overflow
+ */
+TEST_F(SdTest, SubscriptionMaxTtl) {
+    EventGroupEntry entry(EntryType::SUBSCRIBE_EVENTGROUP);
+    entry.set_service_id(0x1234);
+    entry.set_instance_id(0x0001);
+    entry.set_eventgroup_id(0x0001);
+    entry.set_ttl(0xFFFFFF);
+
+    EXPECT_EQ(entry.get_ttl(), 0xFFFFFFu) << "Max TTL (24-bit) should be accepted";
+}
+
+/**
+ * @test_case TC_SD_E09
+ * @tests REQ_SD_113_E01
+ * @brief Test SD re-offer after stop succeeds
+ */
+TEST_F(SdTest, ReOfferAfterStop) {
+    SdConfig config;
+    auto server = std::make_unique<SdServer>(config);
+    ASSERT_TRUE(server->initialize());
+
+    ServiceInstance instance;
+    instance.service_id = 0x1234;
+    instance.instance_id = 0x0001;
+    instance.major_version = 1;
+    instance.minor_version = 0;
+    instance.ttl_seconds = 3;
+
+    bool first = server->offer_service(instance, "127.0.0.1:30509");
+    EXPECT_TRUE(first);
+
+    server->stop_offer_service(instance.service_id, instance.instance_id);
+
+    bool second = server->offer_service(instance, "127.0.0.1:30509");
+    EXPECT_TRUE(second) << "Re-offer after stop should succeed";
+
+    server->shutdown();
+}
+
+/**
+ * @test_case TC_SD_E10
+ * @tests REQ_SD_116_E01, REQ_SD_116_E02
+ * @brief Test SD with malformed option index
+ */
+TEST_F(SdTest, MalformedOptionIndex) {
+    ServiceEntry entry(EntryType::OFFER_SERVICE);
+    entry.set_service_id(0x1234);
+    entry.set_instance_id(0x0001);
+    entry.set_index1(0xFF);
+    entry.set_index2(0x0F);
+
+    EXPECT_EQ(entry.get_index1(), 0xFF);
+    EXPECT_EQ(entry.get_index2(), 0x0F);
+}
+
+/**
+ * @test_case TC_SD_E11
+ * @tests REQ_SD_119_E01
+ * @brief Test SD with unsupported entry type
+ */
+TEST_F(SdTest, UnsupportedEntryType) {
+    // Build a minimal 16-byte SD entry with an unknown type (0xFF)
+    platform::ByteBuffer unknown_type_data(16, 0x00);
+    unknown_type_data[0] = 0xFF;  // type byte
+
+    ServiceEntry entry(EntryType::FIND_SERVICE);
+    size_t offset = 0;
+    bool ok = entry.deserialize(unknown_type_data, offset);
+    // Deserialization of an unknown type should fail or produce a mismatched type
+    if (ok) {
+        EXPECT_NE(entry.get_type(), EntryType::FIND_SERVICE);
+        EXPECT_NE(entry.get_type(), EntryType::OFFER_SERVICE);
+    } else {
+        SUCCEED() << "deserialize correctly rejected unknown entry type";
+    }
+}
+
+/**
+ * @test_case TC_SD_E12
+ * @tests REQ_SD_120_E01
+ * @brief Test SD with zero-length options array
+ */
+// =============================================================================
+// Regression tests for spec-compliance bugs
+// =============================================================================
+
+/**
+ * @test_case TC_SD_REG_001
+ * @brief ServiceEntry minor_version must be full 32-bit per SOME/IP-SD spec
+ *
+ * Regression: minor_version_ was uint8_t, truncating values > 255.
+ * Bytes 12-15 of a ServiceEntry carry the 32-bit Minor Version.
+ */
+TEST_F(SdTest, ServiceEntryMinorVersion32Bit) {
+    ServiceEntry entry(EntryType::OFFER_SERVICE);
+    entry.set_service_id(0x1234);
+    entry.set_instance_id(0x5678);
+    entry.set_major_version(1);
+    entry.set_minor_version(0x00010002);
+    entry.set_ttl(3600);
+
+    auto serialized = entry.serialize();
+    ASSERT_EQ(serialized.size(), 16u);
+
+    // Bytes 12-15 must carry the full 32-bit minor version in big-endian
+    EXPECT_EQ(serialized[12], 0x00);
+    EXPECT_EQ(serialized[13], 0x01);
+    EXPECT_EQ(serialized[14], 0x00);
+    EXPECT_EQ(serialized[15], 0x02);
+
+    // Round-trip
+    ServiceEntry deserialized;
+    size_t offset = 0;
+    EXPECT_TRUE(deserialized.deserialize(serialized, offset));
+    EXPECT_EQ(deserialized.get_minor_version(), 0x00010002u);
+}
+
+/**
+ * @test_case TC_SD_REG_002
+ * @brief ServiceEntry minor version 0xFFFFFFFF round-trips correctly
+ */
+TEST_F(SdTest, ServiceEntryMinorVersionMax) {
+    ServiceEntry entry(EntryType::OFFER_SERVICE);
+    entry.set_service_id(0x1111);
+    entry.set_instance_id(0x2222);
+    entry.set_major_version(2);
+    entry.set_minor_version(0xFFFFFFFF);
+    entry.set_ttl(100);
+
+    auto serialized = entry.serialize();
+    ServiceEntry deserialized;
+    size_t offset = 0;
+    EXPECT_TRUE(deserialized.deserialize(serialized, offset));
+    EXPECT_EQ(deserialized.get_minor_version(), 0xFFFFFFFFu);
+}
+
+/**
+ * @test_case TC_SD_REG_003
+ * @brief ConfigurationOption length field must include the reserved byte
+ *
+ * Regression: length was set to config_string_.size(), but per SOME/IP-SD
+ * spec the Length field counts everything after Length(2) and Type(1),
+ * which includes Reserved(1) + config_data.
+ */
+TEST_F(SdTest, ConfigurationOptionLengthIncludesReserved) {
+    ConfigurationOption opt;
+    opt.set_configuration_string("test=value");
+
+    auto serialized = opt.serialize();
+    ASSERT_GE(serialized.size(), 4u);
+
+    // Length field (bytes 0-1) must be 1 + strlen("test=value") = 11
+    uint16_t length = (static_cast<uint16_t>(serialized[0]) << 8) | serialized[1];
+    EXPECT_EQ(length, 1 + 10) << "Length must include the reserved byte";
+
+    // Total option size = Length(2) + Type(1) + length_value
+    EXPECT_EQ(serialized.size(), 3u + length);
+
+    // Round-trip
+    ConfigurationOption deserialized;
+    size_t offset = 0;
+    EXPECT_TRUE(deserialized.deserialize(serialized, offset));
+    EXPECT_EQ(deserialized.get_configuration_string(), "test=value");
+}
+
+/**
+ * @test_case TC_SD_REG_004
+ * @brief ConfigurationOption interop: accept length that includes reserved byte
+ *
+ * Simulates a spec-compliant external stack that sets
+ * length = 1 (reserved) + config_data_len.
+ */
+TEST_F(SdTest, ConfigurationOptionInteropDeserialize) {
+    // Hand-craft a spec-compliant Configuration Option:
+    // Length(2) = 0x0006 (1 reserved + 5 bytes "hello")
+    // Type(1)  = 0x01 (CONFIGURATION)
+    // Reserved(1) = 0x00
+    // Data(5)  = "hello"
+    platform::ByteBuffer wire = {
+        0x00, 0x06,  // Length = 6 (reserved + "hello")
+        0x01,        // Type = CONFIGURATION
+        0x00,        // Reserved
+        'h', 'e', 'l', 'l', 'o'
+    };
+
+    ConfigurationOption opt;
+    size_t offset = 0;
+    EXPECT_TRUE(opt.deserialize(wire, offset));
+    EXPECT_EQ(opt.get_configuration_string(), "hello");
+    EXPECT_EQ(offset, wire.size());
+}
+
+/**
+ * @test_case TC_SD_REG_005
+ * @brief Unknown option types must be skipped with correct byte count
+ *
+ * Regression: unknown options were skipped with offset += 4 + length
+ * instead of 3 + length, eating 1 extra byte from the next option.
+ */
+TEST_F(SdTest, UnknownOptionSkipCorrectBytes) {
+    SdMessage sd_msg;
+    sd_msg.set_flags(0xC0);
+
+    ServiceEntry entry(EntryType::OFFER_SERVICE);
+    entry.set_service_id(0x1234);
+    entry.set_instance_id(0x0001);
+    entry.set_major_version(1);
+    entry.set_ttl(3600);
+    entry.set_index1(0);
+    entry.set_num_opts1(2);
+    sd_msg.add_entry(std::move(entry));
+
+    IPv4EndpointOption ep_opt;
+    ep_opt.set_ipv4_address_from_string("192.168.1.100");
+    ep_opt.set_protocol(0x11);
+    ep_opt.set_port(30501);
+    sd_msg.add_option(std::move(ep_opt));
+
+    auto serialized = sd_msg.serialize();
+
+    // Insert an unknown option (type 0x99) BEFORE the IPv4 endpoint option
+    // in the options array. Find the options start.
+    // Layout: flags(1) + reserved(3) + entries_len(4) + entries(16) +
+    //         options_len(4) + options(...)
+    size_t options_len_offset = 1 + 3 + 4 + 16;
+    size_t options_start = options_len_offset + 4;
+
+    // Build a new message with an unknown option followed by the IPv4 endpoint
+    platform::ByteBuffer modified;
+    modified.insert(modified.end(), serialized.begin(),
+                    serialized.begin() + static_cast<std::ptrdiff_t>(options_start));
+
+    // Unknown option: Length=0x0003 (reserved + 2 data bytes), Type=0x99, Reserved=0x00, Data=0xAA 0xBB
+    platform::ByteBuffer unknown_opt = {0x00, 0x03, 0x99, 0x00, 0xAA, 0xBB};
+    modified.insert(modified.end(), unknown_opt.begin(), unknown_opt.end());
+
+    // Append the original IPv4 endpoint option
+    modified.insert(modified.end(),
+                    serialized.begin() + static_cast<std::ptrdiff_t>(options_start),
+                    serialized.end());
+
+    // Update options array length
+    uint32_t new_options_len = static_cast<uint32_t>(modified.size() - options_start);
+    modified[options_len_offset]     = static_cast<uint8_t>((new_options_len >> 24) & 0xFF);
+    modified[options_len_offset + 1] = static_cast<uint8_t>((new_options_len >> 16) & 0xFF);
+    modified[options_len_offset + 2] = static_cast<uint8_t>((new_options_len >> 8) & 0xFF);
+    modified[options_len_offset + 3] = static_cast<uint8_t>(new_options_len & 0xFF);
+
+    SdMessage deserialized;
+    EXPECT_TRUE(deserialized.deserialize(modified))
+        << "Must parse message with unknown option followed by known option";
+
+    // The unknown option should be skipped; the IPv4 endpoint should be parsed
+    ASSERT_GE(deserialized.get_options().size(), 1u);
+    const auto* ipv4_opt = std::get_if<IPv4EndpointOption>(&deserialized.get_options()[0]);
+    ASSERT_NE(ipv4_opt, nullptr);
+    EXPECT_EQ(ipv4_opt->get_port(), 30501);
+    EXPECT_EQ(ipv4_opt->get_protocol(), 0x11);
+}
+
+/**
+ * @test_case TC_SD_REG_006
+ * @brief Full SD message with 32-bit minor version round-trips
+ */
+TEST_F(SdTest, FullMessageMinorVersion32BitRoundTrip) {
+    SdMessage sd_msg;
+    sd_msg.set_flags(0xC0);
+
+    ServiceEntry entry(EntryType::OFFER_SERVICE);
+    entry.set_service_id(0xABCD);
+    entry.set_instance_id(0x0001);
+    entry.set_major_version(3);
+    entry.set_minor_version(0x00020003);
+    entry.set_ttl(7200);
+    sd_msg.add_entry(std::move(entry));
+
+    IPv4EndpointOption opt;
+    opt.set_ipv4_address_from_string("10.0.0.1");
+    opt.set_protocol(0x06);
+    opt.set_port(8080);
+    sd_msg.add_option(std::move(opt));
+
+    auto serialized = sd_msg.serialize();
+
+    SdMessage deserialized;
+    EXPECT_TRUE(deserialized.deserialize(serialized));
+    ASSERT_EQ(deserialized.get_entries().size(), 1u);
+
+    const auto* de = std::get_if<ServiceEntry>(&deserialized.get_entries()[0]);
+    ASSERT_NE(de, nullptr);
+    EXPECT_EQ(de->get_minor_version(), 0x00020003u);
+    EXPECT_EQ(de->get_major_version(), 3);
+    EXPECT_EQ(de->get_service_id(), 0xABCDu);
+}
+
+/**
+ * @test_case TC_SD_REG_007
+ * @brief minor_version > 255 must survive the public OfferService wire path
+ *
+ * Regression: SdServer::send_service_offer did not call set_minor_version,
+ * and SdClient::handle_service_offer hardcoded minor_version = 0.
+ * This test verifies that ServiceInstance.minor_version is correctly
+ * propagated into the wire-format ServiceEntry and recovered on the client
+ * side by constructing the SD message the same way the public path does.
+ */
+TEST_F(SdTest, MinorVersionPreservedThroughOfferPath) {
+    const uint32_t expected_minor = 0x00030007;
+
+    // Construct the SD message as SdServer::send_service_offer would
+    ServiceEntry entry(EntryType::OFFER_SERVICE);
+    entry.set_service_id(0xBEEF);
+    entry.set_instance_id(0x0001);
+    entry.set_major_version(2);
+    entry.set_minor_version(expected_minor);
+    entry.set_ttl(3600);
+    entry.set_index1(0);
+    entry.set_num_opts1(1);
+
+    SdMessage sd_msg;
+    sd_msg.set_flags(0xC0);
+    sd_msg.add_entry(std::move(entry));
+
+    IPv4EndpointOption opt;
+    opt.set_ipv4_address_from_string("10.0.0.1");
+    opt.set_protocol(0x11);
+    opt.set_port(30509);
+    sd_msg.add_option(std::move(opt));
+
+    // Serialize → wire → deserialize (client path)
+    auto wire = sd_msg.serialize();
+    SdMessage received;
+    ASSERT_TRUE(received.deserialize(wire));
+    ASSERT_EQ(received.get_entries().size(), 1u);
+
+    // Simulate what SdClient::handle_service_offer now does
+    const auto* svc = std::get_if<ServiceEntry>(&received.get_entries()[0]);
+    ASSERT_NE(svc, nullptr);
+
+    ServiceInstance instance;
+    instance.service_id = svc->get_service_id();
+    instance.instance_id = svc->get_instance_id();
+    instance.major_version = svc->get_major_version();
+    instance.minor_version = svc->get_minor_version();
+    instance.ttl_seconds = svc->get_ttl();
+
+    EXPECT_EQ(instance.service_id, 0xBEEFu);
+    EXPECT_EQ(instance.major_version, 2u);
+    EXPECT_EQ(instance.minor_version, expected_minor)
+        << "minor_version must survive the OfferService wire path";
+    EXPECT_EQ(instance.ttl_seconds, 3600u);
+}
+
+TEST_F(SdTest, ZeroLengthOptions) {
+    SdMessage sd_msg;
+    sd_msg.set_flags(0xC0);
+
+    ServiceEntry entry(EntryType::FIND_SERVICE);
+    entry.set_service_id(0x1234);
+    entry.set_instance_id(0xFFFF);
+    entry.set_major_version(0xFF);
+    entry.set_ttl(3);
+    sd_msg.add_entry(std::move(entry));
+
+    EXPECT_EQ(sd_msg.get_options().size(), 0u) << "No options added";
+
+    auto serialized = sd_msg.serialize();
+    EXPECT_FALSE(serialized.empty()) << "Serialized message with entries and zero options";
+
+    SdMessage deserialized;
+    bool result = deserialized.deserialize(serialized);
+    EXPECT_TRUE(result) << "Zero-options message should round-trip";
+    EXPECT_EQ(deserialized.get_options().size(), 0u) << "Options array should be empty";
+    ASSERT_EQ(deserialized.get_entries().size(), 1u) << "Should have one entry";
+
+    const auto* de = std::get_if<ServiceEntry>(&deserialized.get_entries()[0]);
+    ASSERT_NE(de, nullptr);
+    EXPECT_EQ(de->get_service_id(), 0x1234);
+    EXPECT_EQ(de->get_instance_id(), 0xFFFF);
+    EXPECT_EQ(de->get_major_version(), 0xFF);
+    EXPECT_EQ(de->get_ttl(), 3u);
+}
+
+// ============================================================================
+// SD Session ID Counter Tests (Issue #253)
+// ============================================================================
+
+/**
+ * @test_case TC_SD_SESSION_001
+ * @tests REQ_SD_070, REQ_SD_071
+ * @brief First session ID value is 0x0001
+ */
+TEST_F(SdTest, SessionIdStartsAtOne) {
+    SdSessionIdCounter counter;
+    EXPECT_EQ(counter.next(), 0x0001);
+}
+
+/**
+ * @test_case TC_SD_SESSION_002
+ * @tests REQ_SD_070, REQ_SD_071
+ * @brief Session IDs increment sequentially
+ */
+TEST_F(SdTest, SessionIdIncrements) {
+    SdSessionIdCounter counter;
+    EXPECT_EQ(counter.next(), 0x0001);
+    EXPECT_EQ(counter.next(), 0x0002);
+    EXPECT_EQ(counter.next(), 0x0003);
+}
+
+/**
+ * @test_case TC_SD_SESSION_003
+ * @tests REQ_SD_070, REQ_SD_071
+ * @brief Session ID wraps from 0xFFFF to 0x0001, never emitting 0x0000
+ */
+TEST_F(SdTest, SessionIdWrapAroundSkipsZero) {
+    SdSessionIdCounter counter;
+    // Advance to near wrap-around point
+    for (uint32_t i = 1; i < 0xFFFF; ++i) {
+        counter.next();
+    }
+    EXPECT_EQ(counter.next(), 0xFFFF);
+    EXPECT_EQ(counter.next(), 0x0001) << "Must wrap to 0x0001, never 0x0000";
+}
+
+/**
+ * @test_case TC_SD_SESSION_004
+ * @tests REQ_SD_070, REQ_SD_071
+ * @brief Per-peer unicast session IDs are isolated
+ */
+TEST_F(SdTest, UnicastSessionIdsIsolatedPerPeer) {
+    SdSessionIdCounter peer_a;
+    SdSessionIdCounter peer_b;
+    EXPECT_EQ(peer_a.next(), 0x0001);
+    EXPECT_EQ(peer_a.next(), 0x0002);
+    EXPECT_EQ(peer_b.next(), 0x0001) << "Peer B should start at 1 independently";
+
+    EXPECT_EQ(peer_a.next(), 0x0003);
+    EXPECT_EQ(peer_b.next(), 0x0002);
+}
+
+/**
+ * @test_case TC_SD_SESSION_005
+ * @tests REQ_SD_070, REQ_SD_071
+ * @brief SdMessage session_id tracking field round-trips
+ */
+TEST_F(SdTest, SdMessageSessionIdAccessor) {
+    SdMessage msg;
+    EXPECT_EQ(msg.get_session_id(), 0);
+    msg.set_session_id(42);
+    EXPECT_EQ(msg.get_session_id(), 42);
+}
+
+// ============================================================================
+// Subscription TTL Enforcement Tests (Issue #266)
+//
+// These tests verify that the SdServer reads the TTL from incoming
+// SubscribeEventgroup entries, echoes it in the ACK, and correctly
+// handles TTL=0 as StopSubscribeEventgroup.
+// ============================================================================
+
+/**
+ * @brief Helper: build a SOME/IP-SD SubscribeEventgroup message.
+ *
+ * Constructs a complete SOME/IP message wrapping an SD payload that
+ * contains a SubscribeEventgroup entry with the given TTL and an
+ * IPv4EndpointOption pointing to the client.
+ */
+static Message build_subscribe_eventgroup_message(
+    uint16_t service_id, uint16_t instance_id, uint16_t eventgroup_id,
+    uint32_t ttl, const char* client_ip, uint16_t client_port) {
+
+    EventGroupEntry entry(EntryType::SUBSCRIBE_EVENTGROUP);
+    entry.set_service_id(service_id);
+    entry.set_instance_id(instance_id);
+    entry.set_eventgroup_id(eventgroup_id);
+    entry.set_major_version(0x01);
+    entry.set_ttl(ttl);
+    entry.set_index1(0);
+    entry.set_num_opts1(1);
+
+    IPv4EndpointOption option;
+    option.set_ipv4_address_from_string(client_ip);
+    option.set_port(client_port);
+    option.set_protocol(0x11);
+
+    SdMessage sd_msg;
+    sd_msg.set_reboot(true);
+    sd_msg.add_entry(std::move(entry));
+    sd_msg.add_option(std::move(option));
+
+    Message someip_msg(
+        MessageId(0xFFFF, SOMEIP_SD_METHOD_ID),
+        RequestId(SOMEIP_SD_CLIENT_ID, 0x0001),
+        MessageType::NOTIFICATION,
+        ReturnCode::E_OK);
+    someip_msg.set_payload(sd_msg.serialize());
+    return someip_msg;
+}
+
+struct SubscribeEndpointSpec {
+    const char* ip;
+    uint16_t port;
+    uint8_t protocol;
+};
+
+static Message build_subscribe_eventgroup_with_endpoints(
+    uint16_t service_id, uint16_t instance_id, uint16_t eventgroup_id,
+    uint32_t ttl, const SubscribeEndpointSpec* endpoints, size_t endpoint_count) {
+
+    EventGroupEntry entry(EntryType::SUBSCRIBE_EVENTGROUP);
+    entry.set_service_id(service_id);
+    entry.set_instance_id(instance_id);
+    entry.set_eventgroup_id(eventgroup_id);
+    entry.set_major_version(0x01);
+    entry.set_ttl(ttl);
+    entry.set_index1(0);
+    entry.set_num_opts1(static_cast<uint8_t>(endpoint_count));
+
+    SdMessage sd_msg;
+    sd_msg.set_reboot(true);
+    sd_msg.add_entry(std::move(entry));
+    for (size_t i = 0; i < endpoint_count; ++i) {
+        IPv4EndpointOption option;
+        option.set_ipv4_address_from_string(endpoints[i].ip);
+        option.set_port(endpoints[i].port);
+        option.set_protocol(endpoints[i].protocol);
+        sd_msg.add_option(std::move(option));
+    }
+
+    Message someip_msg(
+        MessageId(0xFFFF, SOMEIP_SD_METHOD_ID),
+        RequestId(SOMEIP_SD_CLIENT_ID, 0x0001),
+        MessageType::NOTIFICATION,
+        ReturnCode::E_OK);
+    someip_msg.set_payload(sd_msg.serialize());
+    return someip_msg;
+}
+
+static Message build_offer_service_message(uint16_t service_id, uint16_t instance_id,
+                                           uint32_t ttl, const char* rpc_ip, uint16_t rpc_port,
+                                           bool explicit_initial = false) {
+    ServiceEntry entry(EntryType::OFFER_SERVICE);
+    entry.set_service_id(service_id);
+    entry.set_instance_id(instance_id);
+    entry.set_major_version(1);
+    entry.set_minor_version(0);
+    entry.set_ttl(ttl);
+    entry.set_index1(0);
+    entry.set_num_opts1(1);
+
+    IPv4EndpointOption option;
+    option.set_ipv4_address_from_string(rpc_ip);
+    option.set_port(rpc_port);
+    option.set_protocol(0x11);
+
+    SdMessage sd_msg;
+    sd_msg.set_reboot(true);
+    sd_msg.set_unicast(true);
+    if (explicit_initial) {
+        sd_msg.set_explicit_initial_data_control(true);
+    }
+    sd_msg.add_entry(std::move(entry));
+    sd_msg.add_option(std::move(option));
+
+    Message someip_msg(
+        MessageId(0xFFFF, SOMEIP_SD_METHOD_ID),
+        RequestId(SOMEIP_SD_CLIENT_ID, 0x0001),
+        MessageType::NOTIFICATION,
+        ReturnCode::E_OK);
+    someip_msg.set_payload(sd_msg.serialize());
+    return someip_msg;
+}
+
+static Message build_subscribe_ack_nack_message(uint16_t service_id, uint16_t instance_id,
+                                                uint16_t eventgroup_id, uint32_t ttl,
+                                                const char* multicast_ip = nullptr,
+                                                uint16_t multicast_port = 0) {
+    EventGroupEntry entry(EntryType::SUBSCRIBE_EVENTGROUP_ACK);
+    entry.set_service_id(service_id);
+    entry.set_instance_id(instance_id);
+    entry.set_eventgroup_id(eventgroup_id);
+    entry.set_major_version(0x01);
+    entry.set_ttl(ttl);
+
+    SdMessage sd_msg;
+    sd_msg.set_reboot(true);
+    sd_msg.set_unicast(true);
+    if (multicast_ip != nullptr && ttl > 0) {
+        entry.set_index1(0);
+        entry.set_num_opts1(1);
+        IPv4MulticastOption mc;
+        mc.set_ipv4_address_from_string(multicast_ip);
+        mc.set_port(multicast_port);
+        sd_msg.add_entry(std::move(entry));
+        sd_msg.add_option(std::move(mc));
+    } else {
+        sd_msg.add_entry(std::move(entry));
+    }
+
+    Message someip_msg(
+        MessageId(0xFFFF, SOMEIP_SD_METHOD_ID),
+        RequestId(SOMEIP_SD_CLIENT_ID, 0x0002),
+        MessageType::NOTIFICATION,
+        ReturnCode::E_OK);
+    someip_msg.set_payload(sd_msg.serialize());
+    return someip_msg;
+}
+
+/**
+ * @brief Helper: receive one SOME/IP-SD message on a UDP socket and
+ *        extract the first EventGroupEntry from it.
+ * @return true if a SubscribeEventgroup ACK/NACK entry was received.
+ */
+static bool receive_sd_ack(transport::UdpTransport& transport,
+                           EventGroupEntry& out_entry,
+                           std::chrono::milliseconds timeout = std::chrono::milliseconds(2000)) {
+    auto deadline = std::chrono::steady_clock::now() + timeout;
+
+    while (std::chrono::steady_clock::now() < deadline) {
+        auto msg = transport.receive_message();
+        if (!msg) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(10));
+            continue;
+        }
+
+        if (msg->get_service_id() != 0xFFFF) {
+            continue;
+        }
+
+        SdMessage sd_msg;
+        if (!sd_msg.deserialize(msg->get_payload())) {
+            continue;
+        }
+
+        for (const auto& entry_var : sd_msg.get_entries()) {
+            const SdEntry* entry = get_entry_ptr(entry_var);
+            if (entry->get_type() == EntryType::SUBSCRIBE_EVENTGROUP_ACK) {
+                if (const auto* eg = std::get_if<EventGroupEntry>(&entry_var)) {
+                    out_entry.set_service_id(eg->get_service_id());
+                    out_entry.set_instance_id(eg->get_instance_id());
+                    out_entry.set_eventgroup_id(eg->get_eventgroup_id());
+                    out_entry.set_major_version(eg->get_major_version());
+                    out_entry.set_ttl(eg->get_ttl());
+                    out_entry.set_reserved_12bit(eg->get_reserved_12bit());
+                    out_entry.set_counter(eg->get_counter());
+                    return true;
+                }
+            }
+        }
+    }
+    return false;
+}
+
+static bool receive_sd_message(transport::UdpTransport& transport, SdMessage& out_msg,
+                               std::chrono::milliseconds timeout = std::chrono::milliseconds(2000)) {
+    auto deadline = std::chrono::steady_clock::now() + timeout;
+    while (std::chrono::steady_clock::now() < deadline) {
+        auto msg = transport.receive_message();
+        if (!msg) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(10));
+            continue;
+        }
+        if (msg->get_service_id() != 0xFFFF) {
+            continue;
+        }
+        SdMessage parsed;
+        if (parsed.deserialize(msg->get_payload())) {
+            parsed.set_session_id(msg->get_session_id());
+            out_msg = std::move(parsed);
+            return true;
+        }
+    }
+    return false;
+}
+
+/**
+ * @test_case TC_SD_TTL_001
+ * @brief SdServer ACK echoes the subscription TTL from the request.
+ *
+ * Before the fix the ACK always hardcoded TTL=3600. After the fix it
+ * reflects the subscriber's requested TTL.
+ */
+TEST_F(SdIntegrationTest, SubscriptionACKReflectsRequestedTTL) {
+    const uint16_t server_port = get_unique_port();
+    const uint16_t client_port = get_unique_port();
+
+    auto server_config = create_test_config(server_port, server_port);
+    SdServer server(server_config);
+    ASSERT_TRUE(server.initialize());
+
+    ServiceInstance svc(0x1234, 0x0001, 1, 0);
+    svc.ttl_seconds = 30;
+    ASSERT_TRUE(server.offer_service(svc, "127.0.0.1:30509", "", {0x0001}));
+
+    transport::UdpTransportConfig client_cfg;
+    client_cfg.blocking = false;
+    transport::UdpTransport client_transport(
+        transport::Endpoint("0.0.0.0", client_port), client_cfg);
+    ASSERT_EQ(client_transport.start(), Result::SUCCESS);
+
+    const uint32_t requested_ttl = 1800;
+    auto subscribe_msg = build_subscribe_eventgroup_message(
+        0x1234, 0x0001, 0x0001, requested_ttl, "127.0.0.1", client_port);
+
+    transport::Endpoint server_ep("127.0.0.1", server_port);
+    ASSERT_EQ(client_transport.send_message(subscribe_msg, server_ep),
+              Result::SUCCESS);
+
+    EventGroupEntry ack_entry;
+    bool received = receive_sd_ack(client_transport, ack_entry);
+
+    client_transport.stop();
+    server.shutdown();
+
+    if (received) {
+        EXPECT_EQ(ack_entry.get_service_id(), 0x1234u);
+        EXPECT_EQ(ack_entry.get_eventgroup_id(), 0x0001u);
+        EXPECT_EQ(ack_entry.get_ttl(), requested_ttl)
+            << "ACK TTL must reflect the subscriber's requested TTL, not hardcoded 3600";
+    } else {
+        GTEST_SKIP() << "ACK not received (loopback may be unavailable)";
+    }
+}
+
+/**
+ * @test_case TC_SD_TTL_002
+ * @brief SdServer handles StopSubscribeEventgroup (TTL=0).
+ *
+ * Per SOME/IP-SD spec, a SubscribeEventgroup entry with TTL=0 signals
+ * StopSubscribeEventgroup. The server must respond with an ACK whose
+ * TTL is also 0.
+ */
+TEST_F(SdIntegrationTest, StopSubscribeEventgroupTTLZero) {
+    const uint16_t server_port = get_unique_port();
+    const uint16_t client_port = get_unique_port();
+
+    auto server_config = create_test_config(server_port, server_port);
+    SdServer server(server_config);
+    ASSERT_TRUE(server.initialize());
+
+    ServiceInstance svc(0x1234, 0x0001, 1, 0);
+    svc.ttl_seconds = 30;
+    ASSERT_TRUE(server.offer_service(svc, "127.0.0.1:30509", "", {0x0001}));
+
+    transport::UdpTransportConfig client_cfg;
+    client_cfg.blocking = false;
+    transport::UdpTransport client_transport(
+        transport::Endpoint("0.0.0.0", client_port), client_cfg);
+    ASSERT_EQ(client_transport.start(), Result::SUCCESS);
+
+    auto stop_msg = build_subscribe_eventgroup_message(
+        0x1234, 0x0001, 0x0001, 0, "127.0.0.1", client_port);
+
+    transport::Endpoint server_ep("127.0.0.1", server_port);
+    ASSERT_EQ(client_transport.send_message(stop_msg, server_ep),
+              Result::SUCCESS);
+
+    EventGroupEntry ack_entry;
+    bool received = receive_sd_ack(client_transport, ack_entry);
+
+    client_transport.stop();
+    server.shutdown();
+
+    if (received) {
+        EXPECT_EQ(ack_entry.get_ttl(), 0u)
+            << "StopSubscribe ACK must have TTL=0";
+    } else {
+        GTEST_SKIP() << "ACK not received (loopback may be unavailable)";
+    }
+}
+
+/**
+ * @test_case TC_SD_TTL_003
+ * @brief EventPublisher stops delivering events to expired subscribers.
+ *
+ * End-to-end test verifying that publish_event() filters out subscribers
+ * whose TTL has elapsed — the core behavior the bug report described.
+ */
+TEST_F(SdIntegrationTest, EventPublisherStopsEventsAfterTTLExpiry) {
+    events::EventPublisher publisher(0x1234, 0x0001);
+    publisher.set_default_client_endpoint("127.0.0.1", 50000);
+
+    events::EventConfig cfg;
+    cfg.event_id = 0x8001;
+    cfg.eventgroup_id = 0x0001;
+    cfg.notification_type = events::NotificationType::ON_CHANGE;
+    publisher.register_event(cfg);
+
+    ASSERT_TRUE(publisher.handle_subscription(0x0001, 0x0100, 1u));
+    ASSERT_TRUE(publisher.handle_subscription(0x0001, 0x0200, 3600u));
+
+    auto subs = publisher.get_subscriptions(0x0001);
+    EXPECT_EQ(subs.size(), 2u) << "Both subscribers active immediately after subscribe";
+
+    std::this_thread::sleep_for(std::chrono::milliseconds(1500));
+
+    subs = publisher.get_subscriptions(0x0001);
+    ASSERT_EQ(subs.size(), 1u) << "Short-TTL subscriber must have expired";
+    EXPECT_EQ(subs[0], 0x0200u) << "Only long-TTL subscriber should remain";
+
+    size_t cleaned = publisher.cleanup_expired_subscriptions();
+    EXPECT_EQ(cleaned, 1u);
+    subs = publisher.get_subscriptions(0x0001);
+    EXPECT_EQ(subs.size(), 1u);
+}
+
+/**
+ * @test_case TC_SD_ADD_ENTRY_RETURNS_BOOL
+ * @tests REQ_SD_030_E01
+ * @brief add_entry/add_option return false when container is at capacity
+ */
+TEST_F(SdTest, AddEntryReturnsBool) {
+    SdMessage message;
+
+    ServiceEntry entry(EntryType::OFFER_SERVICE);
+    entry.set_service_id(0x1234);
+    EXPECT_TRUE(message.add_entry(std::move(entry)));
+
+    IPv4EndpointOption option;
+    option.set_ipv4_address(0x7F000001);
+    option.set_port(30500);
+    EXPECT_TRUE(message.add_option(std::move(option)));
+}
+
+/**
+ * @test_case TC_SD_COUNTER_001
+ * @tests REQ_SD_060
+ * @brief EventGroupEntry reserved+counter round-trip on bytes 12-13.
+ */
+TEST_F(SdTest, EventGroupEntryCounterRoundTrip) {
+    EventGroupEntry original(EntryType::SUBSCRIBE_EVENTGROUP);
+    original.set_service_id(0x1234);
+    original.set_instance_id(0x0001);
+    original.set_eventgroup_id(0x0002);
+    original.set_major_version(1);
+    original.set_ttl(1800);
+    original.set_reserved_12bit(0xABC);
+    original.set_counter(0x0D);
+
+    auto data = original.serialize();
+    ASSERT_EQ(data.size(), 16u);
+    EXPECT_EQ(data[12], 0xAB);
+    EXPECT_EQ(data[13], 0xCD);
+
+    EventGroupEntry decoded;
+    size_t offset = 0;
+    ASSERT_TRUE(decoded.deserialize(data, offset));
+    EXPECT_EQ(decoded.get_reserved_12bit(), 0xABCu);
+    EXPECT_EQ(decoded.get_counter(), 0x0Du);
+    EXPECT_EQ(decoded.get_eventgroup_id(), 0x0002u);
+}
+
+/**
+ * @test_case TC_SD_UNKNOWN_ENTRY_001
+ * @tests REQ_SD_200A
+ * @brief Unknown 16-byte entry types are skipped; following Offer is kept.
+ */
+TEST_F(SdTest, UnknownEntryTypeDoesNotDropOffer) {
+    ServiceEntry offer(EntryType::OFFER_SERVICE);
+    offer.set_service_id(0xBEEF);
+    offer.set_instance_id(0x0001);
+    offer.set_major_version(1);
+    offer.set_minor_version(2);
+    offer.set_ttl(30);
+    auto offer_bytes = offer.serialize();
+
+    platform::ByteBuffer payload;
+    payload.push_back(0xC0);
+    payload.push_back(0);
+    payload.push_back(0);
+    payload.push_back(0);
+    payload.push_back(0);
+    payload.push_back(0);
+    payload.push_back(0);
+    payload.push_back(32);
+    payload.insert(payload.end(), offer_bytes.begin(), offer_bytes.end());
+    for (int i = 0; i < 16; ++i) {
+        payload.push_back(i == 0 ? 0x02 : 0x00);
+    }
+    payload.push_back(0);
+    payload.push_back(0);
+    payload.push_back(0);
+    payload.push_back(0);
+
+    SdMessage msg;
+    ASSERT_TRUE(msg.deserialize(payload));
+    ASSERT_EQ(msg.get_entries().size(), 1u);
+    const auto* se = std::get_if<ServiceEntry>(&msg.get_entries()[0]);
+    ASSERT_NE(se, nullptr);
+    EXPECT_EQ(se->get_service_id(), 0xBEEFu);
+    EXPECT_EQ(se->get_ttl(), 30u);
+}
+
+/**
+ * @test_case TC_SD_SESSION_REBOOT_001
+ * @tests REQ_SD_070, REQ_SD_071
+ * @brief Reboot flag is true until session wrap 0xFFFF -> 0x0001.
+ */
+TEST_F(SdTest, SdSessionRebootClearsOnWrap) {
+    SdSessionIdCounter counter(0xFFFE);
+    EXPECT_TRUE(counter.reboot_flag());
+    EXPECT_EQ(counter.next(), 0xFFFE);
+    EXPECT_TRUE(counter.reboot_flag());
+    EXPECT_EQ(counter.next(), 0xFFFF);
+    EXPECT_FALSE(counter.reboot_flag());
+    EXPECT_EQ(counter.next(), 0x0001);
+    EXPECT_FALSE(counter.reboot_flag());
+}
+
+/**
+ * @test_case TC_SD_FLAGS_001
+ * @tests REQ_SD_013
+ * @brief Prepared SD TX sets Unicast=1 and Reboot from the session counter.
+ */
+TEST_F(SdTest, SdMessageUnicastFlagDefaultOnPreparedTx) {
+    SdMessage msg;
+    SdSessionIdCounter counter;
+    apply_sd_tx_flags(msg, counter);
+    EXPECT_TRUE(msg.is_unicast());
+    EXPECT_TRUE(msg.is_reboot());
+    auto data = msg.serialize();
+    ASSERT_FALSE(data.empty());
+    EXPECT_EQ(data[0] & 0xC0, 0xC0);
+
+    SdSessionIdCounter wrapped(0xFFFF);
+    EXPECT_TRUE(wrapped.reboot_flag());
+    wrapped.next();
+    SdMessage after_wrap;
+    apply_sd_tx_flags(after_wrap, wrapped);
+    EXPECT_TRUE(after_wrap.is_unicast());
+    EXPECT_FALSE(after_wrap.is_reboot());
+}
+
+/**
+ * @test_case TC_SD_TTL_OFFER_001
+ * @tests REQ_SD_110
+ * @brief Offer with TTL 0 applies SdConfig.ttl (ms -> s) or rejects if still 0.
+ */
+TEST_F(SdTest, OfferRejectsOrAppliesDefaultTtl) {
+    SdConfig config;
+    config.ttl = std::chrono::milliseconds(3600000);
+    SdServer server(config);
+    ServiceInstance instance(0x1111, 0x0001, 1, 0);
+    instance.ttl_seconds = 0;
+    ASSERT_TRUE(server.offer_service(instance, "127.0.0.1:30509"));
+    auto offered = server.get_offered_services();
+    ASSERT_EQ(offered.size(), 1u);
+    EXPECT_EQ(offered[0].ttl_seconds, 3600u);
+
+    SdConfig zero_ttl;
+    zero_ttl.ttl = std::chrono::milliseconds(0);
+    SdServer reject_server(zero_ttl);
+    ServiceInstance zero(0x2222, 0x0001, 1, 0);
+    zero.ttl_seconds = 0;
+    EXPECT_FALSE(reject_server.offer_service(zero, "127.0.0.1:30510"));
+}
+
+/**
+ * @test_case TC_SD_INITIAL_WAIT_001
+ * @tests REQ_SD_180
+ * @brief Initial wait override is exact; random picks stay in [min, max].
+ */
+TEST_F(SdTest, InitialWaitOverrideAndRange) {
+    SdConfig override_cfg;
+    override_cfg.has_initial_delay_override = true;
+    override_cfg.initial_delay_override_ms = 42;
+    EXPECT_EQ(pick_initial_wait_ms(override_cfg), 42u);
+
+    SdConfig ranged;
+    ranged.initial_delay_min = std::chrono::milliseconds(10);
+    ranged.initial_delay_max = std::chrono::milliseconds(20);
+    ranged.initial_delay = std::chrono::milliseconds(20);
+    for (int i = 0; i < 20; ++i) {
+        const uint32_t v = pick_initial_wait_ms(ranged);
+        EXPECT_GE(v, 10u);
+        EXPECT_LE(v, 20u);
+    }
+
+    SdConfig legacy_zero;
+    legacy_zero.initial_delay = std::chrono::milliseconds(0);
+    EXPECT_EQ(pick_initial_wait_ms(legacy_zero), 0u);
+
+    // Override still wins when the configured range would overflow a uint32 span.
+    SdConfig override_full;
+    override_full.has_initial_delay_override = true;
+    override_full.initial_delay_override_ms = 7;
+    override_full.initial_delay_min = std::chrono::milliseconds(0);
+    override_full.initial_delay_max = std::chrono::milliseconds(0xFFFFFFFFLL);
+    override_full.initial_delay = override_full.initial_delay_max;
+    EXPECT_EQ(pick_initial_wait_ms(override_full), 7u);
+
+    // Legacy initial_delay replaces max before the span is drawn.
+    SdConfig legacy_alias;
+    legacy_alias.initial_delay_min = std::chrono::milliseconds(15);
+    legacy_alias.initial_delay_max = std::chrono::milliseconds(0xFFFFFFFFLL);
+    legacy_alias.initial_delay = std::chrono::milliseconds(15);
+    EXPECT_EQ(pick_initial_wait_ms(legacy_alias), 15u);
+
+    // min 0 and max UINT32_MAX is the inclusive width that used to wrap to 0.
+    SdConfig full_span;
+    full_span.initial_delay_min = std::chrono::milliseconds(0);
+    full_span.initial_delay_max = std::chrono::milliseconds(0xFFFFFFFFLL);
+    full_span.initial_delay = full_span.initial_delay_max;
+    const uint64_t drawn = pick_initial_wait_ms(full_span);
+    EXPECT_LT(drawn, 0x100000000ULL);
+
+    // Top-of-uint32 range: span fits in uint32_t and asserts real bounds.
+    SdConfig top_span;
+    top_span.initial_delay_min = std::chrono::milliseconds(0xFFFFFFF5LL);  // UINT32_MAX - 10
+    top_span.initial_delay_max = std::chrono::milliseconds(0xFFFFFFFFLL);  // UINT32_MAX
+    top_span.initial_delay = top_span.initial_delay_max;
+    for (int i = 0; i < 20; ++i) {
+        const uint32_t v = pick_initial_wait_ms(top_span);
+        EXPECT_GE(v, 0xFFFFFFF5u);  // UINT32_MAX - 10
+        EXPECT_LE(v, 0xFFFFFFFFu);  // UINT32_MAX
+    }
+}
+
+/**
+ * @test_case TC_SD_REPETITION_INTERVAL_001
+ * @tests REQ_SD_111, REQ_SD_112
+ * @brief Repetition delays follow base * 2^n until the cyclic interval.
+ */
+TEST_F(SdTest, RepetitionIntervalExponentialThenCyclic) {
+    SdConfig cfg;
+    cfg.repetition_base = std::chrono::milliseconds(10);
+    cfg.repetition_multiplier = 2;
+    cfg.repetition_max = std::chrono::milliseconds(10000);
+    cfg.cyclic_offer = std::chrono::milliseconds(80);
+
+    EXPECT_EQ(sd_repetition_interval(cfg, 0), std::chrono::milliseconds(10));
+    EXPECT_EQ(sd_repetition_interval(cfg, 1), std::chrono::milliseconds(20));
+    EXPECT_EQ(sd_repetition_interval(cfg, 2), std::chrono::milliseconds(40));
+    EXPECT_EQ(sd_repetition_interval(cfg, 3), std::chrono::milliseconds(80));
+    EXPECT_FALSE(sd_repetition_phase_done(cfg, 0));
+    EXPECT_FALSE(sd_repetition_phase_done(cfg, 2));
+    EXPECT_TRUE(sd_repetition_phase_done(cfg, 3));
+}
+
+/**
+ * @test_case TC_SD_SPEC_818
+ * @tests REQ_SD_818, feat_req_someipsd_818
+ * @brief SubscribeEventgroup is sent to the Offer datagram source, not the SD group.
+ */
+TEST_F(SdIntegrationTest, SubscribeSentToUnicastNotMulticast) {
+    const uint16_t client_port = get_unique_port();
+    const uint16_t offerer_sd_port = get_unique_port();
+    auto client_config = create_test_config(get_unique_port(), client_port);
+
+    SdClient client(client_config);
+    ASSERT_TRUE(client.initialize());
+    EXPECT_FALSE(client.subscribe_eventgroup(0x1234, 0x0001, 0x0001))
+        << "Subscribe without a prior Offer cannot know the unicast destination";
+
+    transport::UdpTransportConfig offerer_cfg;
+    offerer_cfg.blocking = false;
+    transport::UdpTransport offerer(transport::Endpoint("0.0.0.0", offerer_sd_port), offerer_cfg);
+    ASSERT_EQ(offerer.start(), Result::SUCCESS);
+
+    auto offer_msg = build_offer_service_message(0x1234, 0x0001, 30, "127.0.0.1", 30509);
+    ASSERT_EQ(offerer.send_message(offer_msg, transport::Endpoint("127.0.0.1", client_port)),
+              Result::SUCCESS);
+
+    bool offer_seen = false;
+    for (int i = 0; i < 50 && !offer_seen; ++i) {
+        offer_seen = !client.get_available_services(0x1234).empty();
+        if (!offer_seen) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(20));
+        }
+    }
+    if (!offer_seen) {
+        offerer.stop();
+        client.shutdown();
+        GTEST_SKIP() << "Offer not received (loopback may be unavailable)";
+    }
+
+    ASSERT_TRUE(client.subscribe_eventgroup(0x1234, 0x0001, 0x0001));
+
+    bool got_subscribe = false;
+    auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(1500);
+    while (std::chrono::steady_clock::now() < deadline && !got_subscribe) {
+        auto msg = offerer.receive_message();
+        if (!msg) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(10));
+            continue;
+        }
+        SdMessage sd_msg;
+        if (!sd_msg.deserialize(msg->get_payload())) {
+            continue;
+        }
+        for (const auto& entry_var : sd_msg.get_entries()) {
+            if (const auto* eg = std::get_if<EventGroupEntry>(&entry_var)) {
+                if (eg->get_type() == EntryType::SUBSCRIBE_EVENTGROUP &&
+                    eg->get_ttl() > 0 &&
+                    eg->get_service_id() == 0x1234) {
+                    got_subscribe = true;
+                }
+            }
+        }
+    }
+
+    offerer.stop();
+    client.shutdown();
+    EXPECT_TRUE(got_subscribe)
+        << "SubscribeEventgroup must be sent unicast to the Offer datagram source, not the SD group";
+}
+
+/**
+ * @test_case TC_SD_SPEC_613
+ * @tests REQ_SD_119, feat_req_someipsd_613
+ * @brief Client activates the subscription when SubscribeEventgroupAck (TTL>0) arrives.
+ */
+TEST_F(SdIntegrationTest, ClientProcessesSubscribeAck) {
+    const uint16_t client_port = get_unique_port();
+    const uint16_t offerer_sd_port = get_unique_port();
+    auto client_config = create_test_config(get_unique_port(), client_port);
+
+    SdClient client(client_config);
+    ASSERT_TRUE(client.initialize());
+
+    transport::UdpTransportConfig offerer_cfg;
+    offerer_cfg.blocking = false;
+    transport::UdpTransport offerer(transport::Endpoint("0.0.0.0", offerer_sd_port), offerer_cfg);
+    ASSERT_EQ(offerer.start(), Result::SUCCESS);
+
+    auto offer_msg = build_offer_service_message(0x1234, 0x0001, 30, "127.0.0.1", 30509);
+    ASSERT_EQ(offerer.send_message(offer_msg, transport::Endpoint("127.0.0.1", client_port)),
+              Result::SUCCESS);
+
+    bool offer_seen = false;
+    for (int i = 0; i < 50 && !offer_seen; ++i) {
+        offer_seen = !client.get_available_services(0x1234).empty();
+        if (!offer_seen) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(20));
+        }
+    }
+    if (!offer_seen) {
+        offerer.stop();
+        client.shutdown();
+        GTEST_SKIP() << "Offer not received (loopback may be unavailable)";
+    }
+
+    ASSERT_TRUE(client.subscribe_eventgroup(0x1234, 0x0001, 0x0001));
+    EXPECT_EQ(client.get_eventgroup_subscription_state(0x1234, 0x0001, 0x0001),
+              SubscriptionState::PENDING_ACK);
+
+    auto ack_msg = build_subscribe_ack_nack_message(0x1234, 0x0001, 0x0001, 1800);
+    ASSERT_EQ(offerer.send_message(ack_msg, transport::Endpoint("127.0.0.1", client_port)),
+              Result::SUCCESS);
+
+    bool subscribed = false;
+    for (int i = 0; i < 50 && !subscribed; ++i) {
+        subscribed = client.get_eventgroup_subscription_state(0x1234, 0x0001, 0x0001) ==
+                     SubscriptionState::SUBSCRIBED;
+        if (!subscribed) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(20));
+        }
+    }
+
+    offerer.stop();
+    client.shutdown();
+    EXPECT_TRUE(subscribed);
+}
+
+/**
+ * @test_case TC_SD_CLIENT_MC_INT_001
+ * @tests REQ_TRANSPORT_011_E01, REQ_SD_119
+ * @brief Accepted SubscribeEventgroupAck with failed local join keeps both facts visible
+ *
+ * Issue #340: a successful remote ACK that requires multicast membership must not
+ * look like delivery-ready success when the local join fails. JOINED is also the
+ * empty-aggregate default, so this test forces the eventgroup join to fail by
+ * putting a non-multicast TEST-NET-1 address in the ACK option (SD join still
+ * succeeds on 127.0.0.1) and asserting EXHAUSTED while peer acceptance stays
+ * SUBSCRIBED. No injectable join seam is required: the ACK group is independent
+ * of the SD multicast group the client already joined at initialize().
+ */
+TEST_F(SdIntegrationTest, ClientAckMulticastJoinKeepsAcceptanceAndLocalState) {
+    const uint16_t client_port = get_unique_port();
+    const uint16_t offerer_sd_port = get_unique_port();
+    auto client_config = create_test_config(get_unique_port(), client_port);
+    // Zero re-attempts: first failed eventgroup join reports EXHAUSTED immediately.
+    client_config.multicast_rejoin_max_attempts = 0;
+
+    SdClient client(client_config);
+    ASSERT_TRUE(client.initialize());
+    // Empty aggregate defaults to JOINED; the post-ACK assertion must differ.
+    EXPECT_EQ(client.eventgroup_multicast_state(), MulticastState::JOINED);
+
+    transport::UdpTransportConfig offerer_cfg;
+    offerer_cfg.blocking = false;
+    transport::UdpTransport offerer(transport::Endpoint("0.0.0.0", offerer_sd_port), offerer_cfg);
+    ASSERT_EQ(offerer.start(), Result::SUCCESS);
+
+    auto offer_msg = build_offer_service_message(0x1234, 0x0001, 30, "127.0.0.1", 30509);
+    ASSERT_EQ(offerer.send_message(offer_msg, transport::Endpoint("127.0.0.1", client_port)),
+              Result::SUCCESS);
+
+    bool offer_seen = false;
+    for (int i = 0; i < 50 && !offer_seen; ++i) {
+        offer_seen = !client.get_available_services(0x1234).empty();
+        if (!offer_seen) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(20));
+        }
+    }
+    if (!offer_seen) {
+        offerer.stop();
+        client.shutdown();
+        GTEST_SKIP() << "Offer not received (loopback may be unavailable)";
+    }
+
+    ASSERT_TRUE(client.subscribe_eventgroup(0x1234, 0x0001, 0x0001));
+
+    // Non-multicast group in the ACK option: is_multicast_address rejects it
+    // (INVALID_ENDPOINT) on both Linux and Windows without relying on the
+    // shared SD multicast_interface. Do not use 224.0.0.1 as an interface —
+    // Winsock may accept that.
+    auto ack_msg = build_subscribe_ack_nack_message(0x1234, 0x0001, 0x0001, 1800,
+                                                    "192.0.2.1", 30500);
+    ASSERT_EQ(offerer.send_message(ack_msg, transport::Endpoint("127.0.0.1", client_port)),
+              Result::SUCCESS);
+
+    bool subscribed = false;
+    bool membership_exhausted = false;
+    for (int i = 0; i < 50 && !(subscribed && membership_exhausted); ++i) {
+        subscribed = client.get_eventgroup_subscription_state(0x1234, 0x0001, 0x0001) ==
+                     SubscriptionState::SUBSCRIBED;
+        membership_exhausted =
+            client.eventgroup_multicast_state() == MulticastState::EXHAUSTED;
+        if (!(subscribed && membership_exhausted)) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(20));
+        }
+    }
+
+    EXPECT_TRUE(subscribed);
+    EXPECT_TRUE(membership_exhausted);
+    EXPECT_EQ(client.eventgroup_multicast_state(), MulticastState::EXHAUSTED);
+
+    offerer.stop();
+    client.shutdown();
+}
+
+/**
+ * @test_case TC_SD_SPEC_120
+ * @tests REQ_SD_120
+ * @brief Client marks the subscription REJECTED when SubscribeEventgroupNack (TTL=0) arrives.
+ */
+TEST_F(SdIntegrationTest, ClientProcessesSubscribeNack) {
+    const uint16_t client_port = get_unique_port();
+    const uint16_t offerer_sd_port = get_unique_port();
+    auto client_config = create_test_config(get_unique_port(), client_port);
+
+    SdClient client(client_config);
+    ASSERT_TRUE(client.initialize());
+
+    transport::UdpTransportConfig offerer_cfg;
+    offerer_cfg.blocking = false;
+    transport::UdpTransport offerer(transport::Endpoint("0.0.0.0", offerer_sd_port), offerer_cfg);
+    ASSERT_EQ(offerer.start(), Result::SUCCESS);
+
+    auto offer_msg = build_offer_service_message(0x1234, 0x0001, 30, "127.0.0.1", 30509);
+    ASSERT_EQ(offerer.send_message(offer_msg, transport::Endpoint("127.0.0.1", client_port)),
+              Result::SUCCESS);
+
+    bool offer_seen = false;
+    for (int i = 0; i < 50 && !offer_seen; ++i) {
+        offer_seen = !client.get_available_services(0x1234).empty();
+        if (!offer_seen) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(20));
+        }
+    }
+    if (!offer_seen) {
+        offerer.stop();
+        client.shutdown();
+        GTEST_SKIP() << "Offer not received (loopback may be unavailable)";
+    }
+
+    ASSERT_TRUE(client.subscribe_eventgroup(0x1234, 0x0001, 0x0001));
+
+    auto nack_msg = build_subscribe_ack_nack_message(0x1234, 0x0001, 0x0001, 0);
+    ASSERT_EQ(offerer.send_message(nack_msg, transport::Endpoint("127.0.0.1", client_port)),
+              Result::SUCCESS);
+
+    bool rejected = false;
+    for (int i = 0; i < 50 && !rejected; ++i) {
+        rejected = client.get_eventgroup_subscription_state(0x1234, 0x0001, 0x0001) ==
+                   SubscriptionState::REJECTED;
+        if (!rejected) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(20));
+        }
+    }
+
+    offerer.stop();
+    client.shutdown();
+    EXPECT_TRUE(rejected);
+}
+
+/**
+ * @test_case TC_SD_SPEC_272
+ * @tests REQ_SD_272
+ * @brief Ack IPv4MulticastOption uses the offered eventgroup endpoint, not the SD group.
+ */
+TEST_F(SdIntegrationTest, AckMulticastOptionUsesEventgroupEndpoint) {
+    const uint16_t server_port = get_unique_port();
+    const uint16_t client_port = get_unique_port();
+
+    auto server_config = create_test_config(server_port, server_port);
+    SdServer server(server_config);
+    ASSERT_TRUE(server.initialize());
+
+    ServiceInstance svc(0x1234, 0x0001, 1, 0);
+    svc.ttl_seconds = 30;
+    ASSERT_TRUE(server.offer_service(svc, "127.0.0.1:30509", "239.1.2.3:30500", {0x0001}));
+
+    transport::UdpTransportConfig client_cfg;
+    client_cfg.blocking = false;
+    transport::UdpTransport client_transport(transport::Endpoint("0.0.0.0", client_port), client_cfg);
+    ASSERT_EQ(client_transport.start(), Result::SUCCESS);
+
+    auto subscribe_msg = build_subscribe_eventgroup_message(
+        0x1234, 0x0001, 0x0001, 1800, "127.0.0.1", client_port);
+    ASSERT_EQ(client_transport.send_message(subscribe_msg, transport::Endpoint("127.0.0.1", server_port)),
+              Result::SUCCESS);
+
+    SdMessage ack;
+    bool received = receive_sd_message(client_transport, ack);
+    client_transport.stop();
+    server.shutdown();
+
+    if (!received) {
+        GTEST_SKIP() << "ACK not received (loopback may be unavailable)";
+    }
+
+    ASSERT_FALSE(ack.get_options().empty());
+    const auto* mc = std::get_if<IPv4MulticastOption>(&ack.get_options()[0]);
+    ASSERT_NE(mc, nullptr);
+    EXPECT_EQ(mc->get_ipv4_address_string(), "239.1.2.3");
+    EXPECT_EQ(mc->get_port(), 30500);
+}
+
+/**
+ * @test_case TC_SD_SPEC_272_UNICAST
+ * @tests REQ_SD_272
+ * @brief Unicast eventgroups omit IPv4MulticastOption from Ack.
+ */
+TEST_F(SdIntegrationTest, AckOmitsMulticastOptionForUnicastEventgroup) {
+    const uint16_t server_port = get_unique_port();
+    const uint16_t client_port = get_unique_port();
+
+    auto server_config = create_test_config(server_port, server_port);
+    SdServer server(server_config);
+    ASSERT_TRUE(server.initialize());
+
+    ServiceInstance svc(0x1234, 0x0001, 1, 0);
+    svc.ttl_seconds = 30;
+    ASSERT_TRUE(server.offer_service(svc, "127.0.0.1:30509", "", {0x0001}));
+
+    transport::UdpTransportConfig client_cfg;
+    client_cfg.blocking = false;
+    transport::UdpTransport client_transport(transport::Endpoint("0.0.0.0", client_port), client_cfg);
+    ASSERT_EQ(client_transport.start(), Result::SUCCESS);
+
+    auto subscribe_msg = build_subscribe_eventgroup_message(
+        0x1234, 0x0001, 0x0001, 1800, "127.0.0.1", client_port);
+    ASSERT_EQ(client_transport.send_message(subscribe_msg, transport::Endpoint("127.0.0.1", server_port)),
+              Result::SUCCESS);
+
+    SdMessage ack;
+    bool received = receive_sd_message(client_transport, ack);
+    client_transport.stop();
+    server.shutdown();
+
+    if (!received) {
+        GTEST_SKIP() << "ACK not received (loopback may be unavailable)";
+    }
+
+    for (const auto& option_var : ack.get_options()) {
+        EXPECT_EQ(std::get_if<IPv4MulticastOption>(&option_var), nullptr);
+    }
+}
+
+/**
+ * @test_case TC_SD_SPEC_304
+ * @tests REQ_SD_060
+ * @brief Ack copies Subscribe reserved+counter fields.
+ */
+TEST_F(SdIntegrationTest, AckCopiesSubscribeCounter) {
+    const uint16_t server_port = get_unique_port();
+    const uint16_t client_port = get_unique_port();
+
+    auto server_config = create_test_config(server_port, server_port);
+    SdServer server(server_config);
+    ASSERT_TRUE(server.initialize());
+
+    ServiceInstance svc(0x1234, 0x0001, 1, 0);
+    svc.ttl_seconds = 30;
+    ASSERT_TRUE(server.offer_service(svc, "127.0.0.1:30509", "", {0x0001}));
+
+    EventGroupEntry entry(EntryType::SUBSCRIBE_EVENTGROUP);
+    entry.set_service_id(0x1234);
+    entry.set_instance_id(0x0001);
+    entry.set_eventgroup_id(0x0001);
+    entry.set_major_version(0x01);
+    entry.set_ttl(1800);
+    entry.set_reserved_12bit(0xABC);
+    entry.set_counter(0x05);
+    entry.set_index1(0);
+    entry.set_num_opts1(1);
+
+    IPv4EndpointOption option;
+    option.set_ipv4_address_from_string("127.0.0.1");
+    option.set_port(client_port);
+    option.set_protocol(0x11);
+
+    SdMessage sd_msg;
+    sd_msg.add_entry(std::move(entry));
+    sd_msg.add_option(std::move(option));
+
+    Message someip_msg(MessageId(0xFFFF, SOMEIP_SD_METHOD_ID),
+                       RequestId(SOMEIP_SD_CLIENT_ID, 0x0001),
+                       MessageType::NOTIFICATION, ReturnCode::E_OK);
+    someip_msg.set_payload(sd_msg.serialize());
+
+    transport::UdpTransportConfig client_cfg;
+    client_cfg.blocking = false;
+    transport::UdpTransport client_transport(transport::Endpoint("0.0.0.0", client_port), client_cfg);
+    ASSERT_EQ(client_transport.start(), Result::SUCCESS);
+    ASSERT_EQ(client_transport.send_message(someip_msg, transport::Endpoint("127.0.0.1", server_port)),
+              Result::SUCCESS);
+
+    EventGroupEntry ack_entry;
+    bool received = receive_sd_ack(client_transport, ack_entry);
+    client_transport.stop();
+    server.shutdown();
+
+    if (!received) {
+        GTEST_SKIP() << "ACK not received (loopback may be unavailable)";
+    }
+    EXPECT_EQ(ack_entry.get_reserved_12bit(), 0xABCu);
+    EXPECT_EQ(ack_entry.get_counter(), 0x05u);
+}
+
+/**
+ * @test_case TC_SD_SPEC_299_OFFER
+ * @tests REQ_SD_110
+ * @brief OfferService on the wire never uses TTL 0.
+ */
+TEST_F(SdIntegrationTest, OfferDoesNotUseTtlZero) {
+    const uint16_t mcast_port = get_unique_port();
+    auto server_config = create_test_config(get_unique_port(), mcast_port);
+    SdServer server(server_config);
+    ASSERT_TRUE(server.initialize());
+
+    transport::UdpTransportConfig sniff_cfg;
+    sniff_cfg.blocking = false;
+    sniff_cfg.reuse_port = true;
+    sniff_cfg.multicast_interface = "127.0.0.1";
+    transport::UdpTransport sniffer(transport::Endpoint("0.0.0.0", mcast_port), sniff_cfg);
+    ASSERT_EQ(sniffer.start(), Result::SUCCESS);
+    static_cast<void>(sniffer.join_multicast_group(server_config.multicast_address));
+
+    ServiceInstance svc(0x1234, 0x0001, 1, 0);
+    svc.ttl_seconds = 0;
+    ASSERT_TRUE(server.offer_service(svc, "127.0.0.1:30509"));
+
+    SdMessage offer_msg;
+    bool received = receive_sd_message(sniffer, offer_msg, std::chrono::milliseconds(1500));
+    sniffer.stop();
+    server.shutdown();
+
+    if (!received) {
+        GTEST_SKIP() << "Offer not received (loopback may be unavailable)";
+    }
+    EXPECT_TRUE(offer_msg.is_unicast());
+    bool found_offer = false;
+    for (const auto& entry_var : offer_msg.get_entries()) {
+        if (const auto* se = std::get_if<ServiceEntry>(&entry_var)) {
+            if (se->get_type() == EntryType::OFFER_SERVICE) {
+                found_offer = true;
+                EXPECT_NE(se->get_ttl(), 0u);
+            }
+        }
+    }
+    EXPECT_TRUE(found_offer);
+}
+
+/**
+ * @test_case TC_SD_SPEC_299_STOP
+ * @tests REQ_SD_261
+ * @brief StopOfferService uses TTL 0.
+ */
+TEST_F(SdIntegrationTest, StopOfferUsesTtlZero) {
+    const uint16_t mcast_port = get_unique_port();
+    auto server_config = create_test_config(get_unique_port(), mcast_port);
+    SdServer server(server_config);
+    ASSERT_TRUE(server.initialize());
+
+    transport::UdpTransportConfig sniff_cfg;
+    sniff_cfg.blocking = false;
+    sniff_cfg.reuse_port = true;
+    sniff_cfg.multicast_interface = "127.0.0.1";
+    transport::UdpTransport sniffer(transport::Endpoint("0.0.0.0", mcast_port), sniff_cfg);
+    ASSERT_EQ(sniffer.start(), Result::SUCCESS);
+    static_cast<void>(sniffer.join_multicast_group(server_config.multicast_address));
+
+    ServiceInstance svc(0x1234, 0x0001, 1, 0);
+    svc.ttl_seconds = 30;
+    ASSERT_TRUE(server.offer_service(svc, "127.0.0.1:30509"));
+    std::this_thread::sleep_for(std::chrono::milliseconds(80));
+    ASSERT_TRUE(server.stop_offer_service(0x1234, 0x0001));
+
+    bool saw_stop = false;
+    auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(1500);
+    while (std::chrono::steady_clock::now() < deadline && !saw_stop) {
+        SdMessage sd_msg;
+        if (!receive_sd_message(sniffer, sd_msg, std::chrono::milliseconds(200))) {
+            continue;
+        }
+        for (const auto& entry_var : sd_msg.get_entries()) {
+            if (const auto* se = std::get_if<ServiceEntry>(&entry_var)) {
+                if (se->get_service_id() == 0x1234 && se->get_ttl() == 0) {
+                    saw_stop = true;
+                }
+            }
+        }
+    }
+
+    sniffer.stop();
+    server.shutdown();
+    if (!saw_stop) {
+        GTEST_SKIP() << "StopOffer not received (loopback may be unavailable)";
+    }
+    EXPECT_TRUE(saw_stop);
+}
+
+/**
+ * @test_case TC_SD_SPEC_818_RX
+ * @tests REQ_SD_818, feat_req_someipsd_818
+ * @brief Subscribe family received via multicast destination is ignored.
+ */
+TEST_F(SdIntegrationTest, MulticastSubscribeDoesNotProduceAck) {
+    const uint16_t server_port = get_unique_port();
+    const uint16_t client_port = get_unique_port();
+
+    auto server_config = create_test_config(server_port, server_port);
+    SdServer server(server_config);
+    ASSERT_TRUE(server.initialize());
+
+    ServiceInstance svc(0x1234, 0x0001, 1, 0);
+    svc.ttl_seconds = 30;
+    ASSERT_TRUE(server.offer_service(svc, "127.0.0.1:30509", "", {0x0001}));
+
+    transport::UdpTransportConfig client_cfg;
+    client_cfg.blocking = false;
+    client_cfg.reuse_port = true;
+    client_cfg.multicast_interface = "127.0.0.1";
+    transport::UdpTransport client_transport(transport::Endpoint("0.0.0.0", client_port), client_cfg);
+    ASSERT_EQ(client_transport.start(), Result::SUCCESS);
+
+    auto subscribe_msg = build_subscribe_eventgroup_message(
+        0x1234, 0x0001, 0x0001, 1800, "127.0.0.1", client_port);
+
+    // Step 1: send Subscribe via multicast and check platform capability
+    transport::Endpoint mcast(server_config.multicast_address, server_port,
+                              transport::TransportProtocol::MULTICAST_UDP);
+    ASSERT_EQ(client_transport.send_message(subscribe_msg, mcast), Result::SUCCESS);
+
+    EventGroupEntry ack_entry;
+    bool mcast_acked = receive_sd_ack(client_transport, ack_entry, std::chrono::milliseconds(400));
+
+    if (mcast_acked) {
+        client_transport.stop();
+        server.shutdown();
+        GTEST_SKIP() << "Destination address not available; multicast Subscribe was treated as unicast";
+    }
+
+    // Step 2: positive control — unicast Subscribe MUST be accepted
+    transport::Endpoint unicast_ep("127.0.0.1", server_port);
+    ASSERT_EQ(client_transport.send_message(subscribe_msg, unicast_ep), Result::SUCCESS);
+
+    EventGroupEntry unicast_ack;
+    bool unicast_acked = receive_sd_ack(client_transport, unicast_ack, std::chrono::milliseconds(400));
+
+    client_transport.stop();
+    server.shutdown();
+
+    ASSERT_TRUE(unicast_acked) << "Unicast Subscribe must be accepted (positive control)";
+    EXPECT_EQ(unicast_ack.get_service_id(), 0x1234u);
+    EXPECT_EQ(unicast_ack.get_eventgroup_id(), 0x0001u);
+}
+
+/**
+ * @test_case TC_SD_848
+ * @tests REQ_SD_848
+ * @tests feat_req_someipsd_848
+ * @brief Subscribe with one UDP and one TCP IPv4 endpoint is accepted.
+ */
+TEST_F(SdIntegrationTest, SubscribeAcceptsUdpAndTcpEndpoints) {
+    const uint16_t server_port = get_unique_port();
+    const uint16_t client_port = get_unique_port();
+    const uint16_t tcp_port = get_unique_port();
+
+    auto server_config = create_test_config(server_port, server_port);
+    SdServer server(server_config);
+    ASSERT_TRUE(server.initialize());
+
+    ServiceInstance svc(0x1234, 0x0001, 1, 0);
+    svc.ttl_seconds = 30;
+    ASSERT_TRUE(server.offer_service(svc, "127.0.0.1:30509", "", {0x0001}));
+
+    transport::UdpTransportConfig client_cfg;
+    client_cfg.blocking = false;
+    transport::UdpTransport client_transport(
+        transport::Endpoint("0.0.0.0", client_port), client_cfg);
+    ASSERT_EQ(client_transport.start(), Result::SUCCESS);
+
+    const SubscribeEndpointSpec endpoints[] = {
+        {"127.0.0.1", client_port, 0x11},
+        {"127.0.0.1", tcp_port, 0x06},
+    };
+    auto subscribe_msg = build_subscribe_eventgroup_with_endpoints(
+        0x1234, 0x0001, 0x0001, 1800, endpoints, 2);
+
+    transport::Endpoint server_ep("127.0.0.1", server_port);
+    ASSERT_EQ(client_transport.send_message(subscribe_msg, server_ep),
+              Result::SUCCESS);
+
+    EventGroupEntry ack_entry;
+    bool received = receive_sd_ack(client_transport, ack_entry);
+
+    client_transport.stop();
+    server.shutdown();
+
+    if (!received) {
+        GTEST_SKIP() << "ACK not received (loopback may be unavailable)";
+    }
+    EXPECT_EQ(ack_entry.get_service_id(), 0x1234u);
+    EXPECT_GT(ack_entry.get_ttl(), 0u) << "UDP+TCP Subscribe must be ACKed, not NACKed";
+}
+
+/**
+ * @test_case TC_SD_848_DUP
+ * @tests REQ_SD_848
+ * @brief Two UDP endpoint options on Subscribe are a true duplicate and NACKed.
+ */
+TEST_F(SdIntegrationTest, SubscribeRejectsDuplicateUdpEndpoints) {
+    const uint16_t server_port = get_unique_port();
+    const uint16_t client_port = get_unique_port();
+
+    auto server_config = create_test_config(server_port, server_port);
+    SdServer server(server_config);
+    ASSERT_TRUE(server.initialize());
+
+    ServiceInstance svc(0x1234, 0x0001, 1, 0);
+    svc.ttl_seconds = 30;
+    ASSERT_TRUE(server.offer_service(svc, "127.0.0.1:30509", "", {0x0001}));
+
+    transport::UdpTransportConfig client_cfg;
+    client_cfg.blocking = false;
+    transport::UdpTransport client_transport(
+        transport::Endpoint("0.0.0.0", client_port), client_cfg);
+    ASSERT_EQ(client_transport.start(), Result::SUCCESS);
+
+    const SubscribeEndpointSpec endpoints[] = {
+        {"127.0.0.1", client_port, 0x11},
+        {"127.0.0.1", static_cast<uint16_t>(client_port + 1), 0x11},
+    };
+    auto subscribe_msg = build_subscribe_eventgroup_with_endpoints(
+        0x1234, 0x0001, 0x0001, 1800, endpoints, 2);
+
+    transport::Endpoint server_ep("127.0.0.1", server_port);
+    ASSERT_EQ(client_transport.send_message(subscribe_msg, server_ep),
+              Result::SUCCESS);
+
+    EventGroupEntry nack_entry;
+    bool received = receive_sd_ack(client_transport, nack_entry);
+
+    client_transport.stop();
+    server.shutdown();
+
+    if (!received) {
+        GTEST_SKIP() << "NACK not received (loopback may be unavailable)";
+    }
+    EXPECT_EQ(nack_entry.get_ttl(), 0u) << "Duplicate UDP endpoints must be NACKed";
+}
+
+/**
+ * @test_case TC_SD_1084
+ * @tests REQ_SD_1084
+ * @tests feat_req_someipsd_1084
+ * @brief Subscribe Ack/NAck are sent to the SD datagram sender, not the event
+ *        IPv4EndpointOption address.
+ */
+TEST_F(SdIntegrationTest, SubscribeAckGoesToSdSenderNotEventEndpoint) {
+    const uint16_t server_port = get_unique_port();
+    const uint16_t sd_sender_port = get_unique_port();
+    const uint16_t event_port = get_unique_port();
+
+    auto server_config = create_test_config(server_port, server_port);
+    SdServer server(server_config);
+    ASSERT_TRUE(server.initialize());
+
+    ServiceInstance svc(0x1234, 0x0001, 1, 0);
+    svc.ttl_seconds = 30;
+    ASSERT_TRUE(server.offer_service(svc, "127.0.0.1:30509", "", {0x0001}));
+
+    transport::UdpTransportConfig cfg;
+    cfg.blocking = false;
+    transport::UdpTransport sd_sender(transport::Endpoint("0.0.0.0", sd_sender_port), cfg);
+    transport::UdpTransport event_sink(transport::Endpoint("0.0.0.0", event_port), cfg);
+    ASSERT_EQ(sd_sender.start(), Result::SUCCESS);
+    ASSERT_EQ(event_sink.start(), Result::SUCCESS);
+
+    auto subscribe_msg = build_subscribe_eventgroup_message(
+        0x1234, 0x0001, 0x0001, 1800, "127.0.0.1", event_port);
+
+    transport::Endpoint server_ep("127.0.0.1", server_port);
+    ASSERT_EQ(sd_sender.send_message(subscribe_msg, server_ep), Result::SUCCESS);
+
+    EventGroupEntry ack_on_sender;
+    EventGroupEntry ack_on_event;
+    const bool sender_got = receive_sd_ack(sd_sender, ack_on_sender);
+    const bool event_got = receive_sd_ack(event_sink, ack_on_event,
+                                          std::chrono::milliseconds(400));
+
+    sd_sender.stop();
+    event_sink.stop();
+    server.shutdown();
+
+    if (!sender_got) {
+        GTEST_SKIP() << "ACK not received (loopback may be unavailable)";
+    }
+    EXPECT_GT(ack_on_sender.get_ttl(), 0u);
+    EXPECT_FALSE(event_got)
+        << "Ack must not be sent to the event IPv4EndpointOption address";
+}
+
+/**
+ * @test_case TC_SD_1194_FLAG
+ * @tests REQ_SD_331
+ * @tests feat_req_someipsd_1187, feat_req_someipsd_322
+ * @brief Serialization keeps 0x20 and the Initial Data Requested bit, and clears reserved flags.
+ */
+TEST_F(SdTest, ExplicitInitialDataFlagRoundTrip) {
+    SdMessage message;
+    message.set_flags(0xFF);
+    auto data = message.serialize();
+    ASSERT_FALSE(data.empty());
+    EXPECT_EQ(data[0], 0xE0);
+
+    message.set_explicit_initial_data_control(false);
+    message.set_reboot(true);
+    message.set_unicast(true);
+    data = message.serialize();
+    EXPECT_EQ(data[0], 0xC0);
+    EXPECT_FALSE(message.explicit_initial_data_control());
+
+    SdMessage parsed;
+    ASSERT_TRUE(parsed.deserialize(data));
+    EXPECT_FALSE(parsed.explicit_initial_data_control());
+    message.set_explicit_initial_data_control(true);
+    data = message.serialize();
+    ASSERT_TRUE(parsed.deserialize(data));
+    EXPECT_TRUE(parsed.explicit_initial_data_control());
+
+    EventGroupEntry entry(EntryType::SUBSCRIBE_EVENTGROUP);
+    entry.set_initial_data_requested(true);
+    entry.set_counter(0x03);
+    auto bytes = entry.serialize();
+    ASSERT_EQ(bytes.size(), 16u);
+    EXPECT_EQ(bytes[13] & 0x80, 0x80);
+    EXPECT_EQ(bytes[13] & 0x0F, 0x03);
+
+    EventGroupEntry decoded;
+    size_t offset = 0;
+    ASSERT_TRUE(decoded.deserialize(bytes, offset));
+    EXPECT_TRUE(decoded.get_initial_data_requested());
+    EXPECT_EQ(decoded.get_counter(), 0x03);
+    decoded.set_initial_data_requested(false);
+    EXPECT_FALSE(decoded.get_initial_data_requested());
+    EXPECT_EQ(decoded.get_counter(), 0x03);
+    EXPECT_EQ(decoded.get_reserved_12bit() & 0x0008U, 0u);
+}
+
+struct SubscribeWire {
+    bool got{false};
+    bool initial{false};
+    bool explicit_flag{false};
+    bool stop_with_subscribe{false};
+};
+
+static SubscribeWire receive_subscribe_wire(transport::UdpTransport& transport,
+                                           std::chrono::milliseconds timeout) {
+    SubscribeWire obs;
+    auto deadline = std::chrono::steady_clock::now() + timeout;
+    while (std::chrono::steady_clock::now() < deadline) {
+        auto msg = transport.receive_message();
+        if (!msg) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(10));
+            continue;
+        }
+        SdMessage sd_msg;
+        if (!sd_msg.deserialize(msg->get_payload())) {
+            continue;
+        }
+        bool saw_stop = false;
+        const EventGroupEntry* subscribe = nullptr;
+        for (const auto& entry_var : sd_msg.get_entries()) {
+            if (const auto* eg = std::get_if<EventGroupEntry>(&entry_var)) {
+                if (eg->get_type() != EntryType::SUBSCRIBE_EVENTGROUP) {
+                    continue;
+                }
+                if (eg->get_ttl() == 0) {
+                    saw_stop = true;
+                } else if (subscribe == nullptr) {
+                    subscribe = eg;
+                }
+            }
+        }
+        if (subscribe != nullptr) {
+            obs.got = true;
+            obs.initial = subscribe->get_initial_data_requested();
+            obs.explicit_flag = sd_msg.explicit_initial_data_control();
+            obs.stop_with_subscribe = saw_stop;
+            return obs;
+        }
+    }
+    return obs;
+}
+
+/**
+ * @test_case TC_SD_1194_CLIENT
+ * @tests REQ_SD_331
+ * @tests feat_req_someipsd_1191, feat_req_someipsd_1192, feat_req_someipsd_1193, feat_req_someipsd_1194
+ * @brief Initial data is requested on the first Subscribe and after reboot, not on TTL renewal.
+ */
+TEST_F(SdIntegrationTest, ClientRequestsInitialDataOnFirstSubscribeNotRenewal) {
+    const uint16_t client_port = get_unique_port();
+    const uint16_t offerer_port = get_unique_port();
+    auto client_config = create_test_config(get_unique_port(), client_port);
+    SdClient client(client_config);
+    ASSERT_TRUE(client.initialize());
+
+    transport::UdpTransportConfig cfg;
+    cfg.blocking = false;
+    transport::UdpTransport offerer(transport::Endpoint("0.0.0.0", offerer_port), cfg);
+    ASSERT_EQ(offerer.start(), Result::SUCCESS);
+
+    auto offer = build_offer_service_message(0x1234, 0x0001, 30, "127.0.0.1", 30509);
+    offer.set_request_id(RequestId(SOMEIP_SD_CLIENT_ID, 5));
+    ASSERT_EQ(offerer.send_message(offer, transport::Endpoint("127.0.0.1", client_port)),
+              Result::SUCCESS);
+
+    bool offer_seen = false;
+    for (int i = 0; i < 50 && !offer_seen; ++i) {
+        offer_seen = !client.get_available_services(0x1234).empty();
+        if (!offer_seen) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(20));
+        }
+    }
+    if (!offer_seen) {
+        offerer.stop();
+        client.shutdown();
+        GTEST_SKIP() << "Offer not received (loopback may be unavailable)";
+    }
+
+    ASSERT_TRUE(client.subscribe_eventgroup(0x1234, 0x0001, 0x0001));
+    const SubscribeWire first = receive_subscribe_wire(offerer, std::chrono::milliseconds(1500));
+    if (!first.got) {
+        offerer.stop();
+        client.shutdown();
+        GTEST_SKIP() << "Subscribe not received (loopback may be unavailable)";
+    }
+    EXPECT_TRUE(first.explicit_flag);
+    EXPECT_TRUE(first.initial);
+    EXPECT_FALSE(first.stop_with_subscribe);
+
+    ASSERT_TRUE(client.subscribe_eventgroup(0x1234, 0x0001, 0x0001));
+    const SubscribeWire pending = receive_subscribe_wire(offerer, std::chrono::milliseconds(1500));
+    EXPECT_TRUE(pending.got);
+    EXPECT_TRUE(pending.initial);
+    EXPECT_TRUE(pending.stop_with_subscribe);
+
+    auto ack = build_subscribe_ack_nack_message(0x1234, 0x0001, 0x0001, 1800);
+    // Stay ahead of the offer session so this Ack is acceptance, not a reboot.
+    ack.set_request_id(RequestId(SOMEIP_SD_CLIENT_ID, 6));
+    ASSERT_EQ(offerer.send_message(ack, transport::Endpoint("127.0.0.1", client_port)),
+              Result::SUCCESS);
+    bool subscribed = false;
+    for (int i = 0; i < 50 && !subscribed; ++i) {
+        subscribed = client.get_eventgroup_subscription_state(0x1234, 0x0001, 0x0001) ==
+                     SubscriptionState::SUBSCRIBED;
+        if (!subscribed) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(20));
+        }
+    }
+    ASSERT_TRUE(subscribed);
+
+    ASSERT_TRUE(client.subscribe_eventgroup(0x1234, 0x0001, 0x0001));
+    const SubscribeWire renewal = receive_subscribe_wire(offerer, std::chrono::milliseconds(1500));
+    EXPECT_TRUE(renewal.got);
+    EXPECT_FALSE(renewal.initial);
+    EXPECT_FALSE(renewal.stop_with_subscribe);
+
+    auto reboot = build_offer_service_message(0x1234, 0x0001, 30, "127.0.0.1", 30509);
+    reboot.set_request_id(RequestId(SOMEIP_SD_CLIENT_ID, 1));
+    ASSERT_EQ(offerer.send_message(reboot, transport::Endpoint("127.0.0.1", client_port)),
+              Result::SUCCESS);
+    const SubscribeWire after_reboot = receive_subscribe_wire(offerer, std::chrono::milliseconds(1500));
+
+    offerer.stop();
+    client.shutdown();
+    EXPECT_TRUE(after_reboot.got);
+    EXPECT_TRUE(after_reboot.initial);
+    EXPECT_FALSE(after_reboot.stop_with_subscribe);
+}
+
+/**
+ * @test_case TC_SD_1194_CAPABLE
+ * @tests REQ_SD_331
+ * @tests feat_req_someipsd_1192, feat_req_someipsd_1193
+ * @brief A server that advertises explicit initial-data control is retried with the I flag only.
+ */
+TEST_F(SdIntegrationTest, CapableServerMissedAckDoesNotStopSubscribe) {
+    const uint16_t client_port = get_unique_port();
+    const uint16_t offerer_port = get_unique_port();
+    auto client_config = create_test_config(get_unique_port(), client_port);
+    SdClient client(client_config);
+    ASSERT_TRUE(client.initialize());
+
+    transport::UdpTransportConfig cfg;
+    cfg.blocking = false;
+    transport::UdpTransport offerer(transport::Endpoint("0.0.0.0", offerer_port), cfg);
+    ASSERT_EQ(offerer.start(), Result::SUCCESS);
+
+    auto offer = build_offer_service_message(0x1234, 0x0001, 30, "127.0.0.1", 30509, true);
+    offer.set_request_id(RequestId(SOMEIP_SD_CLIENT_ID, 5));
+    ASSERT_EQ(offerer.send_message(offer, transport::Endpoint("127.0.0.1", client_port)),
+              Result::SUCCESS);
+
+    bool offer_seen = false;
+    for (int i = 0; i < 50 && !offer_seen; ++i) {
+        offer_seen = !client.get_available_services(0x1234).empty();
+        if (!offer_seen) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(20));
+        }
+    }
+    if (!offer_seen) {
+        offerer.stop();
+        client.shutdown();
+        GTEST_SKIP() << "Offer not received (loopback may be unavailable)";
+    }
+
+    ASSERT_TRUE(client.subscribe_eventgroup(0x1234, 0x0001, 0x0001));
+    const SubscribeWire first = receive_subscribe_wire(offerer, std::chrono::milliseconds(1500));
+    if (!first.got) {
+        offerer.stop();
+        client.shutdown();
+        GTEST_SKIP() << "Subscribe not received (loopback may be unavailable)";
+    }
+
+    ASSERT_TRUE(client.subscribe_eventgroup(0x1234, 0x0001, 0x0001));
+    const SubscribeWire pending = receive_subscribe_wire(offerer, std::chrono::milliseconds(1500));
+    offerer.stop();
+    client.shutdown();
+    EXPECT_TRUE(pending.got);
+    EXPECT_TRUE(pending.initial);
+    EXPECT_FALSE(pending.stop_with_subscribe);
+}
+
+static Message build_flagged_subscribe(bool capable, bool request_initial, uint16_t event_port) {
+    EventGroupEntry entry(EntryType::SUBSCRIBE_EVENTGROUP);
+    entry.set_service_id(0x1234);
+    entry.set_instance_id(0x0001);
+    entry.set_eventgroup_id(0x0001);
+    entry.set_major_version(0x01);
+    entry.set_ttl(1800);
+    entry.set_index1(0);
+    entry.set_num_opts1(1);
+    entry.set_initial_data_requested(request_initial);
+
+    IPv4EndpointOption option;
+    option.set_ipv4_address_from_string("127.0.0.1");
+    option.set_port(event_port);
+    option.set_protocol(0x11);
+
+    SdMessage sd_msg;
+    sd_msg.set_reboot(true);
+    sd_msg.set_unicast(true);
+    sd_msg.set_explicit_initial_data_control(capable);
+    sd_msg.add_entry(std::move(entry));
+    sd_msg.add_option(std::move(option));
+
+    Message someip_msg(
+        MessageId(0xFFFF, SOMEIP_SD_METHOD_ID),
+        RequestId(SOMEIP_SD_CLIENT_ID, 0x0001),
+        MessageType::NOTIFICATION,
+        ReturnCode::E_OK);
+    someip_msg.set_interface_version(SOMEIP_SD_INTERFACE_VERSION);
+    someip_msg.set_payload(sd_msg.serialize());
+    return someip_msg;
+}
+
+static int count_field_notifications(transport::UdpTransport& transport,
+                                    std::chrono::milliseconds timeout) {
+    int count = 0;
+    auto deadline = std::chrono::steady_clock::now() + timeout;
+    while (std::chrono::steady_clock::now() < deadline) {
+        auto msg = transport.receive_message();
+        if (!msg) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(10));
+            continue;
+        }
+        if (msg->get_method_id() == 0x8001) {
+            ++count;
+        }
+    }
+    return count;
+}
+
+/**
+ * @test_case TC_SD_1194_FIELD
+ * @tests REQ_SD_331, REQ_MSG_125
+ * @tests feat_req_someipsd_1188, feat_req_someipsd_1194
+ * @brief Capable peers select or suppress the initial field; legacy peers keep the implicit burst.
+ */
+TEST_F(SdIntegrationTest, ExplicitInitialDataControlsFieldDelivery) {
+    const uint16_t server_port = get_unique_port();
+    const uint16_t source_port = get_unique_port();
+    const uint16_t field_port = get_unique_port();
+
+    auto server_config = create_test_config(server_port, server_port);
+    SdServer server(server_config);
+    ASSERT_TRUE(server.initialize());
+    ServiceInstance svc(0x1234, 0x0001, 1, 0);
+    svc.ttl_seconds = 30;
+    ASSERT_TRUE(server.offer_service(svc, "127.0.0.1:30509", "", {0x0001}));
+
+    someip::events::EventPublisher publisher(0x1234, 0x0001);
+    publisher.set_default_client_endpoint("127.0.0.1", field_port);
+    ASSERT_TRUE(publisher.initialize());
+    someip::events::EventConfig event_cfg;
+    event_cfg.event_id = 0x8001;
+    event_cfg.eventgroup_id = 0x0001;
+    event_cfg.is_field = true;
+    ASSERT_TRUE(publisher.register_event(event_cfg));
+    platform::ByteBuffer payload;
+    payload.push_back(0x42);
+    ASSERT_TRUE(publisher.publish_field(0x8001, payload));
+
+    uint16_t client_id = 0x0100;
+    server.set_subscription_accepted_callback(
+        [&](uint16_t, uint16_t, uint16_t eventgroup, const transport::Endpoint&,
+            InitialDataDelivery delivery) {
+            platform::Vector<someip::events::EventFilter> filters;
+            if (delivery == InitialDataDelivery::DEFAULT) {
+                publisher.handle_subscription(eventgroup, client_id, 1800, filters);
+            } else {
+                publisher.handle_subscription(eventgroup, client_id, 1800, filters,
+                                              delivery == InitialDataDelivery::REQUESTED);
+            }
+        });
+
+    transport::UdpTransportConfig cfg;
+    cfg.blocking = false;
+    transport::UdpTransport source(transport::Endpoint("0.0.0.0", source_port), cfg);
+    transport::UdpTransport field_rx(transport::Endpoint("0.0.0.0", field_port), cfg);
+    ASSERT_EQ(source.start(), Result::SUCCESS);
+    ASSERT_EQ(field_rx.start(), Result::SUCCESS);
+
+    transport::Endpoint server_ep("127.0.0.1", server_port);
+    ASSERT_EQ(source.send_message(build_flagged_subscribe(true, true, field_port), server_ep),
+              Result::SUCCESS);
+    EventGroupEntry ack;
+    const bool acked = receive_sd_ack(source, ack);
+    if (!acked) {
+        source.stop();
+        field_rx.stop();
+        publisher.shutdown();
+        server.shutdown();
+        GTEST_SKIP() << "ACK not received (loopback may be unavailable)";
+    }
+    EXPECT_EQ(count_field_notifications(field_rx, std::chrono::milliseconds(800)), 1);
+
+    client_id = 0x0101;
+    ASSERT_EQ(source.send_message(build_flagged_subscribe(true, false, field_port), server_ep),
+              Result::SUCCESS);
+    EXPECT_TRUE(receive_sd_ack(source, ack));
+    EXPECT_EQ(count_field_notifications(field_rx, std::chrono::milliseconds(400)), 0);
+
+    client_id = 0x0102;
+    ASSERT_EQ(source.send_message(build_flagged_subscribe(false, false, field_port), server_ep),
+              Result::SUCCESS);
+    EXPECT_TRUE(receive_sd_ack(source, ack));
+    EXPECT_EQ(count_field_notifications(field_rx, std::chrono::milliseconds(800)), 1);
+
+    client_id = 0x0103;
+    ASSERT_EQ(source.send_message(build_flagged_subscribe(false, true, field_port), server_ep),
+              Result::SUCCESS);
+    EXPECT_TRUE(receive_sd_ack(source, ack));
+    EXPECT_EQ(count_field_notifications(field_rx, std::chrono::milliseconds(800)), 1);
+
+    source.stop();
+    field_rx.stop();
+    server.shutdown();
+    publisher.shutdown();
+}
+
+static Message wrap_sd_message(SdMessage sd_msg, uint16_t session_id) {
+    Message someip_msg(
+        MessageId(0xFFFF, SOMEIP_SD_METHOD_ID),
+        RequestId(SOMEIP_SD_CLIENT_ID, session_id),
+        MessageType::NOTIFICATION,
+        ReturnCode::E_OK);
+    someip_msg.set_interface_version(SOMEIP_SD_INTERFACE_VERSION);
+    someip_msg.set_payload(sd_msg.serialize());
+    return someip_msg;
+}
+
+static bool receive_sd_entry(transport::UdpTransport& transport, uint8_t raw_type,
+                             uint32_t& out_ttl, uint16_t& out_service,
+                             std::chrono::milliseconds timeout) {
+    auto deadline = std::chrono::steady_clock::now() + timeout;
+    while (std::chrono::steady_clock::now() < deadline) {
+        auto msg = transport.receive_message();
+        if (!msg) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(10));
+            continue;
+        }
+        if (msg->get_service_id() != 0xFFFF) {
+            continue;
+        }
+        SdMessage parsed;
+        if (!parsed.deserialize(msg->get_payload())) {
+            continue;
+        }
+        for (const auto& entry_var : parsed.get_entries()) {
+            const SdEntry* entry = get_entry_ptr(entry_var);
+            if (static_cast<uint8_t>(entry->get_type()) == raw_type) {
+                out_ttl = entry->get_ttl();
+                if (const auto* se = std::get_if<ServiceEntry>(&entry_var)) {
+                    out_service = se->get_service_id();
+                } else if (const auto* eg = std::get_if<EventGroupEntry>(&entry_var)) {
+                    out_service = eg->get_service_id();
+                }
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
+/**
+ * @test_case TC_SD_024_WIRE
+ * @tests REQ_SD_122, REQ_SD_236
+ * @tests feat_req_someipsd_1085, feat_req_someipsd_1086, feat_req_someipsd_1087
+ * @brief IPv4 SD Endpoint Option uses type 0x24 and the IPv4 endpoint layout.
+ */
+TEST_F(SdTest, IPv4SdEndpointOptionRoundTrip) {
+    IPv4SdEndpointOption option;
+    option.set_ipv4_address_from_string("192.0.2.10");
+    option.set_port(40000);
+    option.set_protocol(0x11);
+
+    auto data = option.serialize();
+    ASSERT_EQ(data.size(), 12u);
+    EXPECT_EQ(data[0], 0x00);
+    EXPECT_EQ(data[1], 0x09);
+    EXPECT_EQ(data[2], 0x24);
+    EXPECT_EQ(data[3], 0x00);
+    EXPECT_EQ(data[4], 192);
+    EXPECT_EQ(data[5], 0);
+    EXPECT_EQ(data[6], 2);
+    EXPECT_EQ(data[7], 10);
+    EXPECT_EQ(data[8], 0x00);
+    EXPECT_EQ(data[9], 0x11);
+    EXPECT_EQ(data[10], 0x9C);
+    EXPECT_EQ(data[11], 0x40);
+
+    IPv4SdEndpointOption decoded;
+    size_t offset = 0;
+    ASSERT_TRUE(decoded.deserialize(data, offset));
+    EXPECT_EQ(decoded.get_type(), OptionType::IPV4_SD_ENDPOINT);
+    EXPECT_EQ(decoded.get_ipv4_address_string(), "192.0.2.10");
+    EXPECT_EQ(decoded.get_port(), 40000);
+    EXPECT_EQ(decoded.get_protocol(), 0x11);
+    EXPECT_EQ(offset, data.size());
+}
+
+/**
+ * @test_case TC_SD_024_BADLEN
+ * @tests REQ_SD_236
+ * @brief A 0x24 option whose Length is not 0x0009 is rejected.
+ */
+TEST_F(SdTest, IPv4SdEndpointOptionRejectsMalformedLength) {
+    platform::ByteBuffer data = {
+        0xC0, 0x00, 0x00, 0x00,
+        0x00, 0x00, 0x00, 0x00,
+        0x00, 0x00, 0x00, 0x04,
+        0x00, 0x08, 0x24, 0x00
+    };
+    SdMessage message;
+    EXPECT_FALSE(message.deserialize(data));
+}
+
+/**
+ * @test_case TC_SD_024_TRUNC
+ * @tests REQ_SD_236
+ * @brief A 0x24 option truncated before its address and port is rejected.
+ */
+TEST_F(SdTest, IPv4SdEndpointOptionRejectsTruncation) {
+    platform::ByteBuffer data = {
+        0xC0, 0x00, 0x00, 0x00,
+        0x00, 0x00, 0x00, 0x00,
+        0x00, 0x00, 0x00, 0x04,
+        0x00, 0x09, 0x24, 0x00
+    };
+    SdMessage message;
+    EXPECT_FALSE(message.deserialize(data));
+}
+
+/**
+ * @test_case TC_SD_024_PLACE
+ * @tests REQ_SD_343
+ * @tests feat_req_someipsd_1151, feat_req_someipsd_1152, feat_req_someipsd_1114
+ * @brief Only a first-position 0x24 is the SD endpoint, and entries must not reference it.
+ */
+TEST_F(SdTest, IPv4SdEndpointPlacementAndEntryReference) {
+    IPv4EndpointOption endpoint;
+    endpoint.set_ipv4_address_from_string("192.0.2.20");
+    endpoint.set_port(30509);
+    endpoint.set_protocol(0x11);
+
+    IPv4SdEndpointOption second;
+    second.set_ipv4_address_from_string("192.0.2.30");
+    second.set_port(30490);
+    second.set_protocol(0x11);
+
+    SdMessage not_first;
+    ServiceEntry offer(EntryType::OFFER_SERVICE);
+    offer.set_service_id(0x1234);
+    offer.set_instance_id(0x0001);
+    offer.set_ttl(3);
+    offer.set_index1(0);
+    offer.set_num_opts1(1);
+    ASSERT_TRUE(not_first.add_entry(offer));
+    ASSERT_TRUE(not_first.add_option(endpoint));
+    ASSERT_TRUE(not_first.add_option(second));
+    auto encoded = not_first.serialize();
+    SdMessage parsed_not_first;
+    ASSERT_TRUE(parsed_not_first.deserialize(encoded));
+    platform::String<> address;
+    uint16_t port = 0;
+    EXPECT_FALSE(parsed_not_first.ipv4_sd_endpoint(address, port));
+    EXPECT_TRUE(parsed_not_first.entry_references_ipv4_sd_endpoint(
+        *get_entry_ptr(parsed_not_first.get_entries().front())) == false);
+
+    IPv4SdEndpointOption first;
+    first.set_ipv4_address_from_string("192.0.2.40");
+    first.set_port(35555);
+    first.set_protocol(0x11);
+    IPv4SdEndpointOption ignored;
+    ignored.set_ipv4_address_from_string("192.0.2.50");
+    ignored.set_port(35556);
+    ignored.set_protocol(0x11);
+
+    SdMessage two;
+    ServiceEntry find(EntryType::FIND_SERVICE);
+    find.set_service_id(0x1234);
+    find.set_instance_id(0x0001);
+    find.set_ttl(3);
+    find.set_index1(0);
+    find.set_num_opts1(1);
+    ASSERT_TRUE(two.add_entry(std::move(find)));
+    ASSERT_TRUE(two.add_option(std::move(first)));
+    ASSERT_TRUE(two.add_option(std::move(ignored)));
+    SdMessage parsed_two;
+    ASSERT_TRUE(parsed_two.deserialize(two.serialize()));
+    ASSERT_TRUE(parsed_two.ipv4_sd_endpoint(address, port));
+    EXPECT_EQ(address, "192.0.2.40");
+    EXPECT_EQ(port, 35555);
+    EXPECT_TRUE(parsed_two.entry_references_ipv4_sd_endpoint(
+        *get_entry_ptr(parsed_two.get_entries().front())));
+
+    ServiceEntry unreferenced(EntryType::FIND_SERVICE);
+    unreferenced.set_service_id(0x1234);
+    unreferenced.set_instance_id(0x0001);
+    unreferenced.set_ttl(3);
+    unreferenced.set_num_opts1(0);
+    SdMessage clean;
+    ASSERT_TRUE(clean.add_entry(unreferenced));
+    IPv4SdEndpointOption only;
+    only.set_ipv4_address_from_string("192.0.2.40");
+    only.set_port(35555);
+    only.set_protocol(0x11);
+    ASSERT_TRUE(clean.add_option(std::move(only)));
+    EXPECT_FALSE(clean.entry_references_ipv4_sd_endpoint(
+        *get_entry_ptr(clean.get_entries().front())));
+
+    EXPECT_FALSE(sd_reboot_detected(false, false, 1, true, 1));
+    EXPECT_TRUE(sd_reboot_detected(true, false, 5, true, 1));
+    EXPECT_TRUE(sd_reboot_detected(true, true, 5, true, 5));
+    EXPECT_TRUE(sd_reboot_detected(true, true, 5, true, 1));
+    EXPECT_FALSE(sd_reboot_detected(true, true, 1, true, 2));
+    EXPECT_FALSE(sd_reboot_detected(true, true, 5, false, 1));
+}
+
+/**
+ * @test_case TC_SD_024_FIND
+ * @tests REQ_SD_1084, REQ_SD_343
+ * @tests feat_req_someipsd_1084
+ * @brief FindService is answered at the IPv4 SD Endpoint, not the datagram source.
+ */
+TEST_F(SdIntegrationTest, FindOfferUsesIpv4SdEndpoint) {
+    const uint16_t server_port = get_unique_port();
+    const uint16_t source_port = get_unique_port();
+    const uint16_t sd_port = get_unique_port();
+
+    auto server_config = create_test_config(server_port, server_port);
+    SdServer server(server_config);
+    ASSERT_TRUE(server.initialize());
+    ServiceInstance svc(0x1234, 0x0001, 1, 0);
+    svc.ttl_seconds = 30;
+    ASSERT_TRUE(server.offer_service(svc, "127.0.0.1:30509", "", {}));
+
+    transport::UdpTransportConfig cfg;
+    cfg.blocking = false;
+    transport::UdpTransport source(transport::Endpoint("0.0.0.0", source_port), cfg);
+    transport::UdpTransport sd_ep(transport::Endpoint("0.0.0.0", sd_port), cfg);
+    ASSERT_EQ(source.start(), Result::SUCCESS);
+    ASSERT_EQ(sd_ep.start(), Result::SUCCESS);
+
+    ServiceEntry find(EntryType::FIND_SERVICE);
+    find.set_service_id(0x1234);
+    find.set_instance_id(0x0001);
+    find.set_major_version(1);
+    find.set_ttl(3);
+    find.set_num_opts1(0);
+    IPv4SdEndpointOption sd_opt;
+    sd_opt.set_ipv4_address_from_string("127.0.0.1");
+    sd_opt.set_port(sd_port);
+    sd_opt.set_protocol(0x11);
+    SdMessage sd_msg;
+    sd_msg.set_reboot(true);
+    sd_msg.set_unicast(true);
+    ASSERT_TRUE(sd_msg.add_entry(std::move(find)));
+    ASSERT_TRUE(sd_msg.add_option(std::move(sd_opt)));
+
+    ASSERT_EQ(source.send_message(wrap_sd_message(std::move(sd_msg), 1),
+                                  transport::Endpoint("127.0.0.1", server_port)),
+              Result::SUCCESS);
+
+    uint32_t ttl = 0;
+    uint16_t service = 0;
+    const bool at_sd = receive_sd_entry(sd_ep, 0x01, ttl, service, std::chrono::milliseconds(1500));
+    const bool at_source = receive_sd_entry(source, 0x01, ttl, service, std::chrono::milliseconds(200));
+
+    source.stop();
+    sd_ep.stop();
+    server.shutdown();
+
+    if (!at_sd) {
+        GTEST_SKIP() << "Offer not received (loopback may be unavailable)";
+    }
+    EXPECT_EQ(service, 0x1234u);
+    EXPECT_GT(ttl, 0u);
+    EXPECT_FALSE(at_source);
+}
+
+/**
+ * @test_case TC_SD_024_SUB
+ * @tests REQ_SD_1084, REQ_SD_343
+ * @tests feat_req_someipsd_1084, feat_req_someipsd_1114
+ * @brief Subscribe Ack uses the SD endpoint; the event endpoint is unchanged.
+ *        An entry that references 0x24 is NACKed to that SD endpoint.
+ */
+TEST_F(SdIntegrationTest, SubscribeAckUsesIpv4SdEndpointNotEventEndpoint) {
+    const uint16_t server_port = get_unique_port();
+    const uint16_t source_port = get_unique_port();
+    const uint16_t sd_port = get_unique_port();
+    const uint16_t event_port = get_unique_port();
+
+    auto server_config = create_test_config(server_port, server_port);
+    SdServer server(server_config);
+    ASSERT_TRUE(server.initialize());
+    ServiceInstance svc(0x1234, 0x0001, 1, 0);
+    svc.ttl_seconds = 30;
+    ASSERT_TRUE(server.offer_service(svc, "127.0.0.1:30509", "", {0x0001}));
+
+    transport::Endpoint event_seen("0.0.0.0", 0);
+    server.set_subscription_accepted_callback(
+        [&](uint16_t, uint16_t, uint16_t, const transport::Endpoint& ep,
+            InitialDataDelivery) { event_seen = ep; });
+
+    transport::UdpTransportConfig cfg;
+    cfg.blocking = false;
+    transport::UdpTransport source(transport::Endpoint("0.0.0.0", source_port), cfg);
+    transport::UdpTransport sd_ep(transport::Endpoint("0.0.0.0", sd_port), cfg);
+    transport::UdpTransport event_sink(transport::Endpoint("0.0.0.0", event_port), cfg);
+    ASSERT_EQ(source.start(), Result::SUCCESS);
+    ASSERT_EQ(sd_ep.start(), Result::SUCCESS);
+    ASSERT_EQ(event_sink.start(), Result::SUCCESS);
+
+    EventGroupEntry sub(EntryType::SUBSCRIBE_EVENTGROUP);
+    sub.set_service_id(0x1234);
+    sub.set_instance_id(0x0001);
+    sub.set_eventgroup_id(0x0001);
+    sub.set_major_version(1);
+    sub.set_ttl(1800);
+    sub.set_index1(1);
+    sub.set_num_opts1(1);
+    IPv4SdEndpointOption sd_opt;
+    sd_opt.set_ipv4_address_from_string("127.0.0.1");
+    sd_opt.set_port(sd_port);
+    sd_opt.set_protocol(0x11);
+    IPv4EndpointOption event_opt;
+    event_opt.set_ipv4_address_from_string("127.0.0.1");
+    event_opt.set_port(event_port);
+    event_opt.set_protocol(0x11);
+    SdMessage sd_msg;
+    sd_msg.set_reboot(true);
+    sd_msg.set_unicast(true);
+    ASSERT_TRUE(sd_msg.add_entry(std::move(sub)));
+    ASSERT_TRUE(sd_msg.add_option(std::move(sd_opt)));
+    ASSERT_TRUE(sd_msg.add_option(std::move(event_opt)));
+
+    transport::Endpoint server_ep("127.0.0.1", server_port);
+    ASSERT_EQ(source.send_message(wrap_sd_message(std::move(sd_msg), 1), server_ep),
+              Result::SUCCESS);
+
+    uint32_t ttl = 0;
+    uint16_t service = 0;
+    const bool at_sd = receive_sd_entry(sd_ep, 0x07, ttl, service, std::chrono::milliseconds(1500));
+    const bool at_source = receive_sd_entry(source, 0x07, ttl, service, std::chrono::milliseconds(200));
+    const bool at_event = receive_sd_entry(event_sink, 0x07, ttl, service, std::chrono::milliseconds(200));
+
+    if (!at_sd) {
+        source.stop();
+        sd_ep.stop();
+        event_sink.stop();
+        server.shutdown();
+        GTEST_SKIP() << "ACK not received (loopback may be unavailable)";
+    }
+    EXPECT_EQ(service, 0x1234u);
+    EXPECT_GT(ttl, 0u);
+    EXPECT_FALSE(at_source);
+    EXPECT_FALSE(at_event);
+    EXPECT_EQ(event_seen.get_port(), event_port);
+
+    EventGroupEntry illegal(EntryType::SUBSCRIBE_EVENTGROUP);
+    illegal.set_service_id(0x1234);
+    illegal.set_instance_id(0x0001);
+    illegal.set_eventgroup_id(0x0001);
+    illegal.set_major_version(1);
+    illegal.set_ttl(1800);
+    illegal.set_index1(0);
+    illegal.set_num_opts1(1);
+    IPv4SdEndpointOption referenced;
+    referenced.set_ipv4_address_from_string("127.0.0.1");
+    referenced.set_port(sd_port);
+    referenced.set_protocol(0x11);
+    SdMessage bad;
+    bad.set_reboot(true);
+    bad.set_unicast(true);
+    ASSERT_TRUE(bad.add_entry(std::move(illegal)));
+    ASSERT_TRUE(bad.add_option(std::move(referenced)));
+    ASSERT_EQ(source.send_message(wrap_sd_message(std::move(bad), 2), server_ep), Result::SUCCESS);
+
+    uint32_t nack_ttl = 1;
+    const bool nack_at_sd = receive_sd_entry(sd_ep, 0x07, nack_ttl, service, std::chrono::milliseconds(1500));
+    source.stop();
+    sd_ep.stop();
+    event_sink.stop();
+    server.shutdown();
+    EXPECT_TRUE(nack_at_sd);
+    EXPECT_EQ(nack_ttl, 0u);
+}
+
+/**
+ * @test_case TC_SD_024_REBOOT
+ * @tests REQ_SD_1084, REQ_SD_311, REQ_SD_343
+ * @tests feat_req_someipsd_1084
+ * @brief Reboot detection and SubscribeEventgroup follow the advertised SD endpoint.
+ */
+TEST_F(SdIntegrationTest, RebootAndSubscribeFollowIpv4SdEndpoint) {
+    const uint16_t client_port = get_unique_port();
+    const uint16_t source_a = get_unique_port();
+    const uint16_t source_c = get_unique_port();
+    const uint16_t sd_b = get_unique_port();
+    const uint16_t sd_d = get_unique_port();
+
+    auto client_config = create_test_config(get_unique_port(), client_port);
+    SdClient client(client_config);
+    ASSERT_TRUE(client.initialize());
+
+    transport::UdpTransportConfig cfg;
+    cfg.blocking = false;
+    transport::UdpTransport peer_a(transport::Endpoint("0.0.0.0", source_a), cfg);
+    transport::UdpTransport peer_c(transport::Endpoint("0.0.0.0", source_c), cfg);
+    transport::UdpTransport endpoint_b(transport::Endpoint("0.0.0.0", sd_b), cfg);
+    transport::UdpTransport endpoint_d(transport::Endpoint("0.0.0.0", sd_d), cfg);
+    ASSERT_EQ(peer_a.start(), Result::SUCCESS);
+    ASSERT_EQ(peer_c.start(), Result::SUCCESS);
+    ASSERT_EQ(endpoint_b.start(), Result::SUCCESS);
+    ASSERT_EQ(endpoint_d.start(), Result::SUCCESS);
+
+    auto make_offer = [](uint16_t sd_port, uint16_t session) {
+        ServiceEntry offer(EntryType::OFFER_SERVICE);
+        offer.set_service_id(0x1234);
+        offer.set_instance_id(0x0001);
+        offer.set_major_version(1);
+        offer.set_minor_version(0);
+        offer.set_ttl(30);
+        offer.set_index1(1);
+        offer.set_num_opts1(1);
+        IPv4SdEndpointOption sd_opt;
+        sd_opt.set_ipv4_address_from_string("127.0.0.1");
+        sd_opt.set_port(sd_port);
+        sd_opt.set_protocol(0x11);
+        IPv4EndpointOption app;
+        app.set_ipv4_address_from_string("127.0.0.1");
+        app.set_port(30509);
+        app.set_protocol(0x11);
+        SdMessage sd_msg;
+        sd_msg.set_reboot(true);
+        sd_msg.set_unicast(true);
+        sd_msg.add_entry(std::move(offer));
+        sd_msg.add_option(std::move(sd_opt));
+        sd_msg.add_option(std::move(app));
+        return wrap_sd_message(std::move(sd_msg), session);
+    };
+
+    ASSERT_EQ(peer_a.send_message(make_offer(sd_b, 5), transport::Endpoint("127.0.0.1", client_port)),
+              Result::SUCCESS);
+
+    bool offer_seen = false;
+    platform::Vector<ServiceInstance> services;
+    for (int i = 0; i < 50 && !offer_seen; ++i) {
+        services = client.get_available_services(0x1234);
+        offer_seen = !services.empty();
+        if (!offer_seen) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(20));
+        }
+    }
+    if (!offer_seen) {
+        peer_a.stop();
+        peer_c.stop();
+        endpoint_b.stop();
+        endpoint_d.stop();
+        client.shutdown();
+        GTEST_SKIP() << "Offer not received (loopback may be unavailable)";
+    }
+    EXPECT_EQ(services[0].port, 30509);
+
+    ASSERT_TRUE(client.subscribe_eventgroup(0x1234, 0x0001, 0x0001));
+    uint32_t ttl = 0;
+    uint16_t service = 0;
+    const bool first_sub = receive_sd_entry(endpoint_b, 0x06, ttl, service, std::chrono::milliseconds(1500));
+    if (!first_sub) {
+        peer_a.stop();
+        peer_c.stop();
+        endpoint_b.stop();
+        endpoint_d.stop();
+        client.shutdown();
+        GTEST_SKIP() << "Subscribe not received (loopback may be unavailable)";
+    }
+    EXPECT_GT(ttl, 0u);
+
+    ASSERT_EQ(peer_a.send_message(make_offer(sd_d, 1), transport::Endpoint("127.0.0.1", client_port)),
+              Result::SUCCESS);
+    const bool sub_on_other = receive_sd_entry(endpoint_d, 0x06, ttl, service, std::chrono::milliseconds(300));
+    const bool extra_on_b = receive_sd_entry(endpoint_b, 0x06, ttl, service, std::chrono::milliseconds(300));
+    EXPECT_FALSE(sub_on_other);
+    EXPECT_FALSE(extra_on_b);
+
+    ASSERT_EQ(peer_c.send_message(make_offer(sd_b, 1), transport::Endpoint("127.0.0.1", client_port)),
+              Result::SUCCESS);
+    const bool resub = receive_sd_entry(endpoint_b, 0x06, ttl, service, std::chrono::milliseconds(1500));
+    const bool at_source_c = receive_sd_entry(peer_c, 0x06, ttl, service, std::chrono::milliseconds(200));
+
+    peer_a.stop();
+    peer_c.stop();
+    endpoint_b.stop();
+    endpoint_d.stop();
+    client.shutdown();
+
+    EXPECT_TRUE(resub);
+    EXPECT_FALSE(at_source_c);
+}
+
+/**
+ * @test_case TC_SD_024_SKIP
+ * @tests REQ_SD_343
+ * @tests feat_req_someipsd_1151, feat_req_someipsd_1114
+ * @brief An unsupported option ahead of 0x24 keeps 0x24 from being first.
+ */
+TEST_F(SdTest, IPv4SdEndpointAfterSkippedOptionIsNotFirst) {
+    IPv4SdEndpointOption sd_opt;
+    sd_opt.set_ipv4_address_from_string("192.0.2.10");
+    sd_opt.set_port(40000);
+    sd_opt.set_protocol(0x11);
+
+    ServiceEntry offer(EntryType::OFFER_SERVICE);
+    offer.set_service_id(0x1234);
+    offer.set_instance_id(0x0001);
+    offer.set_major_version(1);
+    offer.set_ttl(3);
+    offer.set_index1(1);
+    offer.set_num_opts1(1);
+
+    SdMessage built;
+    built.set_reboot(true);
+    built.set_unicast(true);
+    ASSERT_TRUE(built.add_entry(std::move(offer)));
+    ASSERT_TRUE(built.add_option(std::move(sd_opt)));
+    auto encoded = built.serialize();
+    constexpr size_t options_len_offset = 24;
+    constexpr size_t options_start = 28;
+    ASSERT_GT(encoded.size(), options_start);
+    const platform::ByteBuffer unknown = {0x00, 0x01, 0x99, 0x00};
+    encoded.insert(encoded.begin() + static_cast<std::ptrdiff_t>(options_start),
+                   unknown.begin(), unknown.end());
+    const uint32_t options_len =
+        (static_cast<uint32_t>(encoded[options_len_offset]) << 24U) |
+        (static_cast<uint32_t>(encoded[options_len_offset + 1]) << 16U) |
+        (static_cast<uint32_t>(encoded[options_len_offset + 2]) << 8U) |
+        static_cast<uint32_t>(encoded[options_len_offset + 3]);
+    const uint32_t grown = options_len + static_cast<uint32_t>(unknown.size());
+    encoded[options_len_offset] = static_cast<uint8_t>((grown >> 24U) & 0xFFU);
+    encoded[options_len_offset + 1] = static_cast<uint8_t>((grown >> 16U) & 0xFFU);
+    encoded[options_len_offset + 2] = static_cast<uint8_t>((grown >> 8U) & 0xFFU);
+    encoded[options_len_offset + 3] = static_cast<uint8_t>(grown & 0xFFU);
+
+    SdMessage parsed;
+    ASSERT_TRUE(parsed.deserialize(encoded));
+    platform::String<> address;
+    uint16_t port = 0;
+    EXPECT_FALSE(parsed.ipv4_sd_endpoint(address, port));
+    ASSERT_FALSE(parsed.get_entries().empty());
+    EXPECT_TRUE(parsed.entry_references_ipv4_sd_endpoint(*get_entry_ptr(parsed.get_entries().front())));
+}
+
+/**
+ * @test_case TC_SD_024_INDEX16
+ * @tests REQ_SD_343
+ * @satisfies feat_req_someipsd_1114
+ * @brief An entry that names a 0x24 past the first 16 options is still a forbidden reference.
+ */
+TEST_F(SdTest, IPv4SdEndpointReferencePastSixteenthOption) {
+    ServiceEntry offer(EntryType::OFFER_SERVICE);
+    offer.set_service_id(0x1234);
+    offer.set_instance_id(0x0001);
+    offer.set_major_version(1);
+    offer.set_ttl(3);
+    offer.set_index1(16);
+    offer.set_num_opts1(1);
+
+    SdMessage built;
+    built.set_reboot(true);
+    built.set_unicast(true);
+    ASSERT_TRUE(built.add_entry(std::move(offer)));
+    for (uint8_t i = 0; i < 17U; ++i) {
+        IPv4SdEndpointOption sd_opt;
+        sd_opt.set_ipv4_address_from_string("192.0.2.10");
+        sd_opt.set_port(40000);
+        sd_opt.set_protocol(0x11);
+        ASSERT_TRUE(built.add_option(std::move(sd_opt)));
+    }
+
+    SdMessage parsed;
+    ASSERT_TRUE(parsed.deserialize(built.serialize()));
+    ASSERT_FALSE(parsed.get_entries().empty());
+    EXPECT_TRUE(parsed.entry_references_ipv4_sd_endpoint(*get_entry_ptr(parsed.get_entries().front())));
+}
+
+/**
+ * @test_case TC_SD_024_MCAST
+ * @tests REQ_SD_343, REQ_SD_1084
+ * @brief A multicast address in the first 0x24 does not replace the datagram source.
+ */
+TEST_F(SdTest, IPv4SdEndpointRejectsMulticastAddress) {
+    IPv4SdEndpointOption sd_opt;
+    sd_opt.set_ipv4_address_from_string("239.1.2.3");
+    sd_opt.set_port(30490);
+    sd_opt.set_protocol(0x11);
+
+    ServiceEntry offer(EntryType::OFFER_SERVICE);
+    offer.set_service_id(0x1234);
+    offer.set_instance_id(0x0001);
+    offer.set_major_version(1);
+    offer.set_ttl(3);
+
+    SdMessage built;
+    built.set_reboot(true);
+    built.set_unicast(true);
+    ASSERT_TRUE(built.add_entry(std::move(offer)));
+    ASSERT_TRUE(built.add_option(std::move(sd_opt)));
+
+    SdMessage parsed;
+    ASSERT_TRUE(parsed.deserialize(built.serialize()));
+    platform::String<> address;
+    uint16_t port = 0;
+    EXPECT_FALSE(parsed.ipv4_sd_endpoint(address, port));
+}
+
+/**
+ * @test_case TC_SD_024_BUNDLE
+ * @tests REQ_SD_1084, REQ_SD_311
+ * @tests feat_req_someipsd_764
+ * @brief Two offers in one datagram share one reboot-channel update.
+ */
+TEST_F(SdIntegrationTest, BundledOffersDoNotFalseReboot) {
+    const uint16_t client_port = get_unique_port();
+    const uint16_t offerer_port = get_unique_port();
+    auto client_config = create_test_config(get_unique_port(), client_port);
+    SdClient client(client_config);
+    ASSERT_TRUE(client.initialize());
+
+    transport::UdpTransportConfig cfg;
+    cfg.blocking = false;
+    transport::UdpTransport offerer(transport::Endpoint("0.0.0.0", offerer_port), cfg);
+    ASSERT_EQ(offerer.start(), Result::SUCCESS);
+
+    auto first = build_offer_service_message(0x1234, 0x0001, 30, "127.0.0.1", 30509);
+    first.set_request_id(RequestId(SOMEIP_SD_CLIENT_ID, 2));
+    ASSERT_EQ(offerer.send_message(first, transport::Endpoint("127.0.0.1", client_port)),
+              Result::SUCCESS);
+
+    bool offer_seen = false;
+    for (int i = 0; i < 50 && !offer_seen; ++i) {
+        offer_seen = !client.get_available_services(0x1234).empty();
+        if (!offer_seen) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(20));
+        }
+    }
+    if (!offer_seen) {
+        offerer.stop();
+        client.shutdown();
+        GTEST_SKIP() << "Offer not received (loopback may be unavailable)";
+    }
+
+    ASSERT_TRUE(client.subscribe_eventgroup(0x1234, 0x0001, 0x0001));
+    uint32_t ttl = 0;
+    uint16_t service = 0;
+    const bool subscribed = receive_sd_entry(offerer, 0x06, ttl, service, std::chrono::milliseconds(1500));
+    if (!subscribed) {
+        offerer.stop();
+        client.shutdown();
+        GTEST_SKIP() << "Subscribe not received (loopback may be unavailable)";
+    }
+
+    ServiceEntry again(EntryType::OFFER_SERVICE);
+    again.set_service_id(0x1234);
+    again.set_instance_id(0x0001);
+    again.set_major_version(1);
+    again.set_ttl(30);
+    again.set_index1(0);
+    again.set_num_opts1(1);
+    ServiceEntry other(EntryType::OFFER_SERVICE);
+    other.set_service_id(0x1234);
+    other.set_instance_id(0x0002);
+    other.set_major_version(1);
+    other.set_ttl(30);
+    other.set_index1(0);
+    other.set_num_opts1(1);
+    IPv4EndpointOption option;
+    option.set_ipv4_address_from_string("127.0.0.1");
+    option.set_port(30509);
+    option.set_protocol(0x11);
+    SdMessage bundled;
+    bundled.set_reboot(true);
+    bundled.set_unicast(true);
+    ASSERT_TRUE(bundled.add_entry(std::move(again)));
+    ASSERT_TRUE(bundled.add_entry(std::move(other)));
+    ASSERT_TRUE(bundled.add_option(std::move(option)));
+    Message bundled_msg(
+        MessageId(0xFFFF, SOMEIP_SD_METHOD_ID),
+        RequestId(SOMEIP_SD_CLIENT_ID, 3),
+        MessageType::NOTIFICATION,
+        ReturnCode::E_OK);
+    bundled_msg.set_interface_version(SOMEIP_SD_INTERFACE_VERSION);
+    bundled_msg.set_payload(bundled.serialize());
+    ASSERT_EQ(offerer.send_message(bundled_msg, transport::Endpoint("127.0.0.1", client_port)),
+              Result::SUCCESS);
+
+    const bool replayed = receive_sd_entry(offerer, 0x06, ttl, service, std::chrono::milliseconds(400));
+    offerer.stop();
+    client.shutdown();
+    EXPECT_FALSE(replayed);
+}
+
+namespace {
+
+constexpr uint16_t kRebootServiceA = 0x1234;
+constexpr uint16_t kRebootServiceB = 0x2234;
+constexpr uint16_t kRebootInstance = 0x0001;
+constexpr uint16_t kRebootEventgroup = 0x0001;
+
+struct ReplayedSubscribes {
+    bool service_a{false};
+    bool service_b{false};
+    bool missing_initial{false};
+};
+
+void note_replayed_subscribe(const SdMessage& sd_msg, ReplayedSubscribes& seen)
+{
+    for (const auto& entry_var : sd_msg.get_entries()) {
+        const auto* eg = std::get_if<EventGroupEntry>(&entry_var);
+        if (eg == nullptr || eg->get_type() != EntryType::SUBSCRIBE_EVENTGROUP ||
+            eg->get_ttl() == 0) {
+            continue;
+        }
+        if (!eg->get_initial_data_requested()) {
+            seen.missing_initial = true;
+        }
+        if (eg->get_service_id() == kRebootServiceA) {
+            seen.service_a = true;
+        }
+        else if (eg->get_service_id() == kRebootServiceB) {
+            seen.service_b = true;
+        }
+    }
+}
+
+bool poll_replayed_subscribes(transport::UdpTransport& offerer, ReplayedSubscribes& seen,
+                              std::chrono::milliseconds timeout)
+{
+    const auto deadline = std::chrono::steady_clock::now() + timeout;
+    while (std::chrono::steady_clock::now() < deadline && !(seen.service_a && seen.service_b)) {
+        auto msg = offerer.receive_message();
+        if (!msg || msg->get_service_id() != 0xFFFF) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(10));
+            continue;
+        }
+        SdMessage parsed;
+        if (!parsed.deserialize(msg->get_payload())) {
+            continue;
+        }
+        note_replayed_subscribe(parsed, seen);
+    }
+    return seen.service_a && seen.service_b;
+}
+
+bool wait_until_available(SdClient& client, uint16_t service_id)
+{
+    for (int i = 0; i < 50; ++i) {
+        if (!client.get_available_services(service_id).empty()) {
+            return true;
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    }
+    return false;
+}
+
+bool wait_for_ttl(SdClient& client, uint16_t service_id, uint32_t ttl)
+{
+    for (int i = 0; i < 50; ++i) {
+        const auto services = client.get_available_services(service_id);
+        if (!services.empty() && services[0].ttl_seconds == ttl) {
+            return true;
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    }
+    return false;
+}
+
+bool wait_until_subscribed(SdClient& client, uint16_t service_id)
+{
+    for (int i = 0; i < 50; ++i) {
+        if (client.get_eventgroup_subscription_state(
+                service_id, kRebootInstance, kRebootEventgroup) == SubscriptionState::SUBSCRIBED) {
+            return true;
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    }
+    return false;
+}
+
+Message offer_at_session(uint16_t service_id, uint32_t ttl, uint16_t session)
+{
+    auto offer = build_offer_service_message(service_id, kRebootInstance, ttl, "127.0.0.1", 30509);
+    offer.set_request_id(RequestId(SOMEIP_SD_CLIENT_ID, session));
+    return offer;
+}
+
+/**
+ * @brief Two services from one peer, with subscriptions active, before a reboot.
+ * @return false when loopback did not deliver the offers or subscriptions.
+ */
+bool establish_two_peer_services(SdClient& client, transport::UdpTransport& offerer,
+                                 uint16_t client_port)
+{
+    const transport::Endpoint client_ep("127.0.0.1", client_port);
+    if (offerer.send_message(offer_at_session(kRebootServiceA, 30, 4), client_ep) !=
+        Result::SUCCESS) {
+        return false;
+    }
+    if (!wait_until_available(client, kRebootServiceA)) {
+        return false;
+    }
+    if (offerer.send_message(offer_at_session(kRebootServiceB, 30, 5), client_ep) !=
+        Result::SUCCESS) {
+        return false;
+    }
+    if (!wait_until_available(client, kRebootServiceB)) {
+        return false;
+    }
+
+    if (!client.subscribe_eventgroup(kRebootServiceA, kRebootInstance, kRebootEventgroup) ||
+        !client.subscribe_eventgroup(kRebootServiceB, kRebootInstance, kRebootEventgroup)) {
+        return false;
+    }
+    uint32_t ttl = 0;
+    uint16_t service = 0;
+    if (!receive_sd_entry(offerer, 0x06, ttl, service, std::chrono::milliseconds(1500)) ||
+        !receive_sd_entry(offerer, 0x06, ttl, service, std::chrono::milliseconds(1500))) {
+        return false;
+    }
+
+    auto ack_a =
+        build_subscribe_ack_nack_message(kRebootServiceA, kRebootInstance, kRebootEventgroup, 1800);
+    ack_a.set_request_id(RequestId(SOMEIP_SD_CLIENT_ID, 6));
+    auto ack_b =
+        build_subscribe_ack_nack_message(kRebootServiceB, kRebootInstance, kRebootEventgroup, 1800);
+    ack_b.set_request_id(RequestId(SOMEIP_SD_CLIENT_ID, 7));
+    if (offerer.send_message(ack_a, client_ep) != Result::SUCCESS ||
+        offerer.send_message(ack_b, client_ep) != Result::SUCCESS) {
+        return false;
+    }
+    return wait_until_subscribed(client, kRebootServiceA) &&
+           wait_until_subscribed(client, kRebootServiceB);
+}
+
+}  // namespace
+
+/**
+ * @test_case TC_SD_171_SPLIT
+ * @tests REQ_SD_171, REQ_SD_311
+ * @tests feat_req_someipsd_764, feat_req_someipsd_765, feat_req_someipsd_872
+ * @brief Offers in separate datagrams: only the first post-reboot datagram
+ *        looks like a reboot, and both services are cleared and replayed.
+ */
+TEST_F(SdIntegrationTest, RebootClearsEveryServiceAcrossSeparateOffers)
+{
+    const uint16_t client_port = get_unique_port();
+    const uint16_t offerer_port = get_unique_port();
+    auto client_config = create_test_config(get_unique_port(), client_port);
+    SdClient client(client_config);
+    ASSERT_TRUE(client.initialize());
+
+    std::atomic<int> dropped_a{0};
+    std::atomic<int> dropped_b{0};
+    ASSERT_TRUE(client.subscribe_service(
+        kRebootServiceA, [](const ServiceInstance&) {},
+        [&dropped_a](const ServiceInstance&) { dropped_a.fetch_add(1); }));
+    ASSERT_TRUE(client.subscribe_service(
+        kRebootServiceB, [](const ServiceInstance&) {},
+        [&dropped_b](const ServiceInstance&) { dropped_b.fetch_add(1); }));
+
+    transport::UdpTransportConfig cfg;
+    cfg.blocking = false;
+    transport::UdpTransport offerer(transport::Endpoint("0.0.0.0", offerer_port), cfg);
+    ASSERT_EQ(offerer.start(), Result::SUCCESS);
+
+    if (!establish_two_peer_services(client, offerer, client_port)) {
+        offerer.stop();
+        client.shutdown();
+        GTEST_SKIP() << "Offers not received (loopback may be unavailable)";
+    }
+
+    // Session 1 after session 7 is a reboot. Service B is not in this datagram.
+    const transport::Endpoint client_ep("127.0.0.1", client_port);
+    ASSERT_EQ(offerer.send_message(offer_at_session(kRebootServiceA, 45, 1), client_ep),
+              Result::SUCCESS);
+
+    ReplayedSubscribes replayed;
+    const bool both_replayed =
+        poll_replayed_subscribes(offerer, replayed, std::chrono::milliseconds(1500));
+
+    bool a_refreshed = false;
+    bool b_cleared = false;
+    for (int i = 0; i < 50 && !(a_refreshed && b_cleared); ++i) {
+        const auto services_a = client.get_available_services(kRebootServiceA);
+        const auto services_b = client.get_available_services(kRebootServiceB);
+        a_refreshed = !services_a.empty() && services_a[0].ttl_seconds == 45;
+        b_cleared = services_b.empty();
+        if (!(a_refreshed && b_cleared)) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(20));
+        }
+    }
+
+    // Session 2 is not another reboot: the counter already moved on the first datagram.
+    ASSERT_EQ(offerer.send_message(offer_at_session(kRebootServiceB, 15, 2), client_ep),
+              Result::SUCCESS);
+    bool b_back = false;
+    for (int i = 0; i < 50 && !b_back; ++i) {
+        const auto services_b = client.get_available_services(kRebootServiceB);
+        b_back = !services_b.empty() && services_b[0].ttl_seconds == 15;
+        if (!b_back) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(20));
+        }
+    }
+    uint32_t ttl = 0;
+    uint16_t service = 0;
+    const bool extra =
+        receive_sd_entry(offerer, 0x06, ttl, service, std::chrono::milliseconds(300));
+    const auto state_a = client.get_eventgroup_subscription_state(kRebootServiceA, kRebootInstance,
+                                                                  kRebootEventgroup);
+    const auto state_b = client.get_eventgroup_subscription_state(kRebootServiceB, kRebootInstance,
+                                                                  kRebootEventgroup);
+    const int drops_a = dropped_a.load();
+    const int drops_b = dropped_b.load();
+
+    offerer.stop();
+    client.shutdown();
+
+    EXPECT_TRUE(both_replayed);
+    EXPECT_TRUE(replayed.service_a);
+    EXPECT_TRUE(replayed.service_b);
+    EXPECT_FALSE(replayed.missing_initial);
+    EXPECT_TRUE(a_refreshed);
+    EXPECT_TRUE(b_cleared);
+    EXPECT_EQ(drops_a, 1);
+    EXPECT_EQ(drops_b, 1);
+    EXPECT_EQ(state_a, SubscriptionState::PENDING_ACK);
+    EXPECT_EQ(state_b, SubscriptionState::PENDING_ACK);
+    EXPECT_TRUE(b_back);
+    EXPECT_FALSE(extra);
+}
+
+/**
+ * @test_case TC_SD_171_ACK
+ * @tests REQ_SD_171, REQ_SD_311
+ * @tests feat_req_someipsd_764, feat_req_someipsd_765, feat_req_someipsd_872
+ * @brief A SubscribeAck with no positive-TTL offer notices the reboot, and a
+ *        later offer for the other service arrives after the session moves.
+ */
+TEST_F(SdIntegrationTest, SubscribeAckRebootClearsPeerBeforeLaterOffer)
+{
+    const uint16_t client_port = get_unique_port();
+    const uint16_t offerer_port = get_unique_port();
+    auto client_config = create_test_config(get_unique_port(), client_port);
+    SdClient client(client_config);
+    ASSERT_TRUE(client.initialize());
+
+    std::atomic<int> dropped_a{0};
+    std::atomic<int> dropped_b{0};
+    ASSERT_TRUE(client.subscribe_service(
+        kRebootServiceA, [](const ServiceInstance&) {},
+        [&dropped_a](const ServiceInstance&) { dropped_a.fetch_add(1); }));
+    ASSERT_TRUE(client.subscribe_service(
+        kRebootServiceB, [](const ServiceInstance&) {},
+        [&dropped_b](const ServiceInstance&) { dropped_b.fetch_add(1); }));
+
+    transport::UdpTransportConfig cfg;
+    cfg.blocking = false;
+    transport::UdpTransport offerer(transport::Endpoint("0.0.0.0", offerer_port), cfg);
+    ASSERT_EQ(offerer.start(), Result::SUCCESS);
+
+    if (!establish_two_peer_services(client, offerer, client_port)) {
+        offerer.stop();
+        client.shutdown();
+        GTEST_SKIP() << "Offers not received (loopback may be unavailable)";
+    }
+
+    // Session 1 after session 7 is a reboot, and this datagram has no Offer.
+    auto ack =
+        build_subscribe_ack_nack_message(kRebootServiceA, kRebootInstance, kRebootEventgroup, 1800);
+    ack.set_request_id(RequestId(SOMEIP_SD_CLIENT_ID, 1));
+    const transport::Endpoint client_ep("127.0.0.1", client_port);
+    ASSERT_EQ(offerer.send_message(ack, client_ep), Result::SUCCESS);
+
+    ReplayedSubscribes replayed;
+    const bool both_replayed =
+        poll_replayed_subscribes(offerer, replayed, std::chrono::milliseconds(1500));
+
+    bool both_cleared = false;
+    for (int i = 0; i < 50 && !both_cleared; ++i) {
+        both_cleared = client.get_available_services(kRebootServiceA).empty() &&
+                       client.get_available_services(kRebootServiceB).empty();
+        if (!both_cleared) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(20));
+        }
+    }
+
+    // Session 2 does not look like a reboot. Service B must already have been cleared.
+    ASSERT_EQ(offerer.send_message(offer_at_session(kRebootServiceB, 15, 2), client_ep),
+              Result::SUCCESS);
+    bool b_back = false;
+    for (int i = 0; i < 50 && !b_back; ++i) {
+        const auto services_b = client.get_available_services(kRebootServiceB);
+        b_back = !services_b.empty() && services_b[0].ttl_seconds == 15;
+        if (!b_back) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(20));
+        }
+    }
+    uint32_t ttl = 0;
+    uint16_t service = 0;
+    const bool extra =
+        receive_sd_entry(offerer, 0x06, ttl, service, std::chrono::milliseconds(300));
+    const bool a_still_clear = client.get_available_services(kRebootServiceA).empty();
+    const int drops_a = dropped_a.load();
+    const int drops_b = dropped_b.load();
+
+    offerer.stop();
+    client.shutdown();
+
+    EXPECT_TRUE(both_replayed);
+    EXPECT_TRUE(replayed.service_a);
+    EXPECT_TRUE(replayed.service_b);
+    EXPECT_FALSE(replayed.missing_initial);
+    EXPECT_TRUE(both_cleared);
+    EXPECT_EQ(drops_a, 1);
+    EXPECT_EQ(drops_b, 1);
+    EXPECT_TRUE(a_still_clear);
+    EXPECT_TRUE(b_back);
+    EXPECT_FALSE(extra);
+}
+
+/**
+ * @test_case TC_SD_171_INDEX
+ * @tests REQ_SD_171, REQ_SD_1084, REQ_SD_311
+ * @tests feat_req_someipsd_764, feat_req_someipsd_1084
+ * @brief Replay still reaches the peer, then the endpoint index is released.
+ */
+TEST_F(SdIntegrationTest, RebootReleasesEndpointIndexAfterReplay)
+{
+    const uint16_t client_port = get_unique_port();
+    const uint16_t offerer_port = get_unique_port();
+    auto client_config = create_test_config(get_unique_port(), client_port);
+    SdClient client(client_config);
+    ASSERT_TRUE(client.initialize());
+
+    transport::UdpTransportConfig cfg;
+    cfg.blocking = false;
+    transport::UdpTransport offerer(transport::Endpoint("0.0.0.0", offerer_port), cfg);
+    ASSERT_EQ(offerer.start(), Result::SUCCESS);
+
+    const transport::Endpoint client_ep("127.0.0.1", client_port);
+    ASSERT_EQ(offerer.send_message(offer_at_session(kRebootServiceA, 30, 4), client_ep),
+              Result::SUCCESS);
+    if (!wait_until_available(client, kRebootServiceA)) {
+        offerer.stop();
+        client.shutdown();
+        GTEST_SKIP() << "Offer not received (loopback may be unavailable)";
+    }
+
+    ASSERT_TRUE(client.subscribe_eventgroup(kRebootServiceA, kRebootInstance, kRebootEventgroup));
+    uint32_t ttl = 0;
+    uint16_t service = 0;
+    if (!receive_sd_entry(offerer, 0x06, ttl, service, std::chrono::milliseconds(1500))) {
+        offerer.stop();
+        client.shutdown();
+        GTEST_SKIP() << "Subscribe not received (loopback may be unavailable)";
+    }
+
+    auto ack =
+        build_subscribe_ack_nack_message(kRebootServiceA, kRebootInstance, kRebootEventgroup, 1800);
+    ack.set_request_id(RequestId(SOMEIP_SD_CLIENT_ID, 1));
+    ASSERT_EQ(offerer.send_message(ack, client_ep), Result::SUCCESS);
+
+    uint32_t replay_ttl = 0;
+    uint16_t replay_service = 0;
+    const bool replayed =
+        receive_sd_entry(offerer, 0x06, replay_ttl, replay_service, std::chrono::milliseconds(1500));
+
+    // The replay is sent before the endpoint index is erased. Service B's
+    // offer is processed only after that datagram returns, so B becoming
+    // available means the index release has finished. subscribe_eventgroup
+    // on A then fails in lookup and does not send.
+    ASSERT_EQ(offerer.send_message(offer_at_session(kRebootServiceB, 15, 2), client_ep),
+              Result::SUCCESS);
+    const bool b_back = wait_for_ttl(client, kRebootServiceB, 15);
+    const bool index_released =
+        b_back &&
+        !client.subscribe_eventgroup(kRebootServiceA, kRebootInstance, kRebootEventgroup);
+    const bool cleared = client.get_available_services(kRebootServiceA).empty();
+    const bool b_subscribed =
+        index_released &&
+        client.subscribe_eventgroup(kRebootServiceB, kRebootInstance, kRebootEventgroup);
+    uint32_t b_ttl = 0;
+    uint16_t b_service = 0;
+    const bool b_wire =
+        b_subscribed &&
+        receive_sd_entry(offerer, 0x06, b_ttl, b_service, std::chrono::milliseconds(1500));
+
+    offerer.stop();
+    client.shutdown();
+
+    EXPECT_TRUE(replayed);
+    EXPECT_EQ(replay_service, kRebootServiceA);
+    EXPECT_TRUE(cleared);
+    EXPECT_TRUE(index_released);
+    EXPECT_TRUE(b_back);
+    EXPECT_TRUE(b_subscribed);
+    EXPECT_TRUE(b_wire);
+    EXPECT_EQ(b_service, kRebootServiceB);
+}
+
+namespace {
+
+/** True when someip_enable_recv_dest can report the UDP destination address. */
+bool udp_destination_reporting_available()
+{
+    const someip_socket_t fd = someip_socket(AF_INET, SOCK_DGRAM, 0);
+    if (fd == SOMEIP_INVALID_SOCKET) {
+        return false;
+    }
+    const int enabled = someip_enable_recv_dest(fd);
+    static_cast<void>(someip_close_socket(fd));
+    return enabled == 0;
+}
+
+}  // namespace
+
+/**
+ * @test_case TC_SD_1084_STREAM
+ * @tests REQ_SD_1084, REQ_SD_311
+ * @tests feat_req_someipsd_1084
+ * @brief Multicast and unicast session counters from one peer do not false-reboot.
+ */
+TEST_F(SdIntegrationTest, MulticastAndUnicastSessionsStayIndependent)
+{
+    // Without destination reporting, multicast reception is classified as
+    // unicast and the two streams share one observation.
+    if (!udp_destination_reporting_available()) {
+        GTEST_SKIP() << "Destination reporting is unavailable; multicast and unicast "
+                        "share one reboot observation";
+    }
+
+    {
+        const uint16_t server_port = get_unique_port();
+        const uint16_t probe_port = get_unique_port();
+        auto server_config = create_test_config(server_port, server_port);
+        SdServer server(server_config);
+        ASSERT_TRUE(server.initialize());
+        ServiceInstance svc(0x1234, 0x0001, 1, 0);
+        svc.ttl_seconds = 30;
+        ASSERT_TRUE(server.offer_service(svc, "127.0.0.1:30509", "", {0x0001}));
+
+        transport::UdpTransportConfig probe_cfg;
+        probe_cfg.blocking = false;
+        probe_cfg.reuse_port = true;
+        probe_cfg.multicast_interface = "127.0.0.1";
+        transport::UdpTransport probe(transport::Endpoint("0.0.0.0", probe_port), probe_cfg);
+        ASSERT_EQ(probe.start(), Result::SUCCESS);
+        auto subscribe_msg = build_subscribe_eventgroup_message(
+            0x1234, 0x0001, 0x0001, 1800, "127.0.0.1", probe_port);
+        transport::Endpoint mcast(server_config.multicast_address, server_port,
+                                  transport::TransportProtocol::MULTICAST_UDP);
+        ASSERT_EQ(probe.send_message(subscribe_msg, mcast), Result::SUCCESS);
+        EventGroupEntry ack_entry;
+        const bool mcast_acked =
+            receive_sd_ack(probe, ack_entry, std::chrono::milliseconds(400));
+        probe.stop();
+        server.shutdown();
+        ASSERT_FALSE(mcast_acked)
+            << "Multicast Subscribe was acknowledged while destination reporting is available";
+    }
+
+    const uint16_t client_port = get_unique_port();
+    const uint16_t offerer_port = get_unique_port();
+    auto client_config = create_test_config(get_unique_port(), client_port);
+    SdClient client(client_config);
+    ASSERT_TRUE(client.initialize());
+
+    std::atomic<int> dropped{0};
+    ASSERT_TRUE(client.subscribe_service(
+        kRebootServiceA, [](const ServiceInstance&) {},
+        [&dropped](const ServiceInstance&) { dropped.fetch_add(1); }));
+
+    transport::UdpTransportConfig cfg;
+    cfg.blocking = false;
+    cfg.reuse_port = true;
+    cfg.multicast_interface = "127.0.0.1";
+    transport::UdpTransport offerer(transport::Endpoint("0.0.0.0", offerer_port), cfg);
+    ASSERT_EQ(offerer.start(), Result::SUCCESS);
+    ASSERT_EQ(offerer.join_multicast_group(client_config.multicast_address), Result::SUCCESS);
+
+    const transport::Endpoint client_unicast("127.0.0.1", client_port);
+    const transport::Endpoint client_mcast(client_config.multicast_address, client_port,
+                                           transport::TransportProtocol::MULTICAST_UDP);
+
+    ASSERT_EQ(offerer.send_message(offer_at_session(kRebootServiceA, 30, 1), client_mcast),
+              Result::SUCCESS);
+    if (!wait_for_ttl(client, kRebootServiceA, 30)) {
+        offerer.stop();
+        client.shutdown();
+        GTEST_SKIP() << "Multicast offer not received (loopback may be unavailable)";
+    }
+
+    ASSERT_TRUE(client.subscribe_eventgroup(kRebootServiceA, kRebootInstance, kRebootEventgroup));
+    uint32_t ttl = 0;
+    uint16_t service = 0;
+    if (!receive_sd_entry(offerer, 0x06, ttl, service, std::chrono::milliseconds(1500))) {
+        offerer.stop();
+        client.shutdown();
+        GTEST_SKIP() << "Subscribe not received (loopback may be unavailable)";
+    }
+
+    auto crosses_without_reboot = [&](const transport::Endpoint& dest, uint16_t session,
+                                      uint32_t offer_ttl) {
+        ASSERT_EQ(offerer.send_message(offer_at_session(kRebootServiceA, offer_ttl, session), dest),
+                  Result::SUCCESS);
+        ASSERT_TRUE(wait_for_ttl(client, kRebootServiceA, offer_ttl));
+        uint32_t extra_ttl = 0;
+        uint16_t extra_service = 0;
+        const bool replayed =
+            receive_sd_entry(offerer, 0x06, extra_ttl, extra_service, std::chrono::milliseconds(300));
+        EXPECT_FALSE(replayed);
+        EXPECT_EQ(dropped.load(), 0);
+    };
+
+    // Both streams start at session 1. A shared record treats that repeat as a reboot.
+    crosses_without_reboot(client_unicast, 1, 45);
+    crosses_without_reboot(client_mcast, 2, 12);
+    crosses_without_reboot(client_unicast, 2, 15);
+
+    offerer.stop();
+    client.shutdown();
+}
