@@ -215,10 +215,10 @@ if(BUILD_CAPI)
         C_STANDARD 11
     )
     if(BUILD_SHARED_LIBS)
-        set_target_properties(opensomeip_capi PROPERTIES
-            CXX_VISIBILITY_PRESET hidden
-            VISIBILITY_INLINES_HIDDEN ON
-        )
+        # set_target_properties(opensomeip_capi PROPERTIES
+        #     CXX_VISIBILITY_PRESET hidden
+        #     VISIBILITY_INLINES_HIDDEN ON
+        # )
         target_compile_definitions(opensomeip_capi
             PUBLIC  OPENSOMEIP_CAPI_SHARED
             PRIVATE OPENSOMEIP_CAPI_BUILDING
@@ -262,10 +262,10 @@ set_target_properties(opensomeip PROPERTIES
 
 # Symbol visibility for shared builds: hide by default, export explicitly
 if(BUILD_SHARED_LIBS)
-    set_target_properties(opensomeip PROPERTIES
-        CXX_VISIBILITY_PRESET hidden
-        VISIBILITY_INLINES_HIDDEN ON
-    )
+    # set_target_properties(opensomeip PROPERTIES
+    #     CXX_VISIBILITY_PRESET hidden
+    #     VISIBILITY_INLINES_HIDDEN ON
+    # )
 endif()
 
 # Host unit tests delay outbound connect so get_connection_state() can
