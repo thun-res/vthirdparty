@@ -18,7 +18,7 @@
 #        code quality tools integration, and safety-critical build options
 ################################################################################
 
-cmake_minimum_required(VERSION 3.20)
+cmake_minimum_required(VERSION 3.16)
 
 # Read version from VERSION file
 # Use CMAKE_CURRENT_SOURCE_DIR to support being used as a subdirectory

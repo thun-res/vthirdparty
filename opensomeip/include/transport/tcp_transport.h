@@ -100,7 +100,11 @@ struct TcpTransportConfig {
     std::chrono::milliseconds connection_timeout{5000};     // Connection timeout
     std::chrono::milliseconds receive_timeout{100};        // Receive timeout
     std::chrono::milliseconds send_timeout{1000};          // Send timeout
+#ifdef SOMEIP_STATIC_ALLOC
     size_t max_receive_buffer{65543};  // 8 + MAX_MESSAGE_SIZE, largest accepted frame
+#else
+    size_t max_receive_buffer{16 * 1024 * 1024 + 16};  // 8 + MAX_MESSAGE_SIZE (16 MiB payload + header)
+#endif
     size_t max_connections{10};                             // Concurrent connections (clamped)
     bool keep_alive{true};                                  // TCP keep-alive
     std::chrono::milliseconds keep_alive_interval{30000};   // Keep-alive interval
@@ -343,7 +347,11 @@ public:
                                        size_t& framing_skip);
 
     static constexpr size_t SOMEIP_HEADER_SIZE = 16;
+#ifdef SOMEIP_STATIC_ALLOC
     static constexpr size_t MAX_MESSAGE_SIZE = 65535;
+#else
+    static constexpr size_t MAX_MESSAGE_SIZE = 16 * 1024 * 1024 + 8;
+#endif
 
     /** @implements REQ_TRANSPORT_020, REQ_TRANSPORT_025 */
     static bool is_magic_cookie(const platform::ByteBuffer& data, size_t offset = 0);

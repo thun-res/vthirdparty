@@ -40,8 +40,13 @@ namespace someip::transport {
  */
 struct UdpTransportConfig {
     bool blocking{true};                    // Use blocking I/O (recommended for efficiency)
+#ifdef SOMEIP_STATIC_ALLOC
     size_t receive_buffer_size{65536};      // Receive buffer size
     size_t send_buffer_size{65536};         // Send buffer size
+#else
+    size_t receive_buffer_size{2 * 1024 * 1024};      // Receive buffer size
+    size_t send_buffer_size{2 * 1024 * 1024};         // Send buffer size
+#endif
     bool reuse_address{true};               // Allow address reuse (SO_REUSEADDR)
     bool reuse_port{false};                 // Allow port reuse (SO_REUSEPORT) - for multicast
     bool enable_broadcast{false};           // Enable broadcast sending

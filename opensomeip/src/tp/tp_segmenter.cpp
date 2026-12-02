@@ -162,8 +162,13 @@ TpResult TpSegmenter::create_multi_segments(const Message& message,
         segment.header.protocol_version = message.get_protocol_version();
         segment.header.interface_version = message.get_interface_version();
 
-        // Copy the pre-built 16-byte SOME/IP header
-        platform::ByteBuffer seg_data(common_header);
+        // Copy the pre-built 16-byte SOME/IP header into a single pre-sized buffer
+        platform::ByteBuffer seg_data;
+        seg_data.reserve(16 + 4 + seg_payload_size);
+        seg_data.insert(seg_data.end(), common_header.begin(), common_header.end());
+        if (seg_data.capacity() < 16 + 4 + seg_payload_size && seg_data.empty()) {
+            return TpResult::RESOURCE_EXHAUSTED;
+        }
 
         // Patch the SOME/IP Length field: 8 + 4 + seg_payload_size
         const uint32_t someip_length = 8 + 4 + seg_payload_size;

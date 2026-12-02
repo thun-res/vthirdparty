@@ -34,7 +34,11 @@ namespace someip::transport {
  * @brief Configuration for event-driven TCP transport (stream reassembly limits).
  */
 struct EventDrivenTcpTransportConfig {
+#ifdef SOMEIP_STATIC_ALLOC
     size_t max_receive_buffer{65536};
+#else
+    size_t max_receive_buffer{16 * 1024 * 1024 + 16};
+#endif
 
     // Filled before the transport is constructed. Default layout only.
     e2e::E2EReceiveTable e2e_receive{};

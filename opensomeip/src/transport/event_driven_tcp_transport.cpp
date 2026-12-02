@@ -38,7 +38,11 @@
 namespace someip::transport {
 
 const size_t EventDrivenTcpTransport::SOMEIP_HEADER_SIZE = 16;
+#ifdef SOMEIP_STATIC_ALLOC
 const size_t EventDrivenTcpTransport::MAX_MESSAGE_SIZE = 65535;
+#else
+const size_t EventDrivenTcpTransport::MAX_MESSAGE_SIZE = 16 * 1024 * 1024 + 8;
+#endif
 
 EventDrivenTcpTransport::EventDrivenTcpTransport(ITcpSocketAdapter& adapter,
                                                  const EventDrivenTcpTransportConfig& config)
@@ -247,11 +251,27 @@ void EventDrivenTcpTransport::on_adapter_receive(const platform::ByteBuffer& dat
         return;
     }
 
+    bool append_overflow = false;
+    Endpoint overflow_sender;
     {
         const platform::ScopedLock lock(queue_mutex_);
         if (!data.empty()) {
+            const size_t size_before = receive_buffer_.size();
             receive_buffer_.insert(receive_buffer_.end(), data.data(), data.data() + data.size());
+            if (receive_buffer_.size() != size_before + data.size()) {
+                receive_buffer_.clear();
+                overflow_sender = connection_remote_;
+                append_overflow = true;
+            }
         }
+    }
+    if (append_overflow) {
+        MessageRejectionInfo info;
+        info.sender = overflow_sender;
+        info.result = Result::BUFFER_OVERFLOW;
+        info.stage = MessageRejectionStage::TCP_FRAMING;
+        notify_rejection(info);
+        return;
     }
 
     for (;;) {
@@ -326,7 +346,15 @@ void EventDrivenTcpTransport::on_adapter_disconnected()
     {
         const platform::ScopedLock lock(queue_mutex_);
         lost = connection_remote_;
+#ifndef SOMEIP_STATIC_ALLOC
+        if (receive_buffer_.capacity() > 65536) {
+            platform::ByteBuffer().swap(receive_buffer_);
+        } else {
+            receive_buffer_.clear();
+        }
+#else
         receive_buffer_.clear();
+#endif
     }
     ITransportListener* const cb = listener_.load(std::memory_order_acquire);
     if (cb != nullptr) {

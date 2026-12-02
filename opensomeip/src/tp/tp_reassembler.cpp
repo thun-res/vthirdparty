@@ -17,6 +17,7 @@
 #include "platform/thread.h"
 #include "tp/tp_types.h"
 
+#include <algorithm>
 #include <array>
 #include <chrono>
 #include <cstddef>
@@ -357,6 +358,34 @@ TpReassemblyBuffer* TpReassembler::find_or_create_buffer(const TpSegment& segmen
         return nullptr;
     }
 
+    const auto config = get_config_copy();
+
+    uint32_t initial_length = segment.header.message_length;
+    if (initial_length == 0 && segment.header.message_type != TpMessageType::SINGLE_MESSAGE) {
+        uint32_t wire_offset = 0;
+        bool wire_more = false;
+        if (parse_tp_header(segment.payload.data(), segment.payload.size(), wire_offset, wire_more)) {
+            const uint32_t bytes = tp_payload_bytes(segment);
+            if (wire_offset > config.max_message_size || bytes > config.max_message_size - wire_offset) {
+                return nullptr;
+            }
+            initial_length = wire_offset + bytes;
+        }
+    }
+
+    if (initial_length > config.max_message_size) {
+        return nullptr;
+    }
+
+    TpReassemblyBuffer new_buffer(key.message_id, initial_length, segment.header.session_id);
+    if (initial_length > 0 &&
+        (new_buffer.received_data.size() < initial_length || new_buffer.received_data.data() == nullptr)) {
+        return nullptr;
+    }
+    if (segment.header.message_length == 0) {
+        new_buffer.known_total = false;
+    }
+
     // Stale detection (feat_req_someiptp_795, 793): discard any existing buffer
     // that matches on everything except Session ID (same Client ID, different Session).
     const auto client_id_bits = static_cast<uint16_t>(key.request_id >> 16U);
@@ -374,26 +403,11 @@ TpReassemblyBuffer* TpReassembler::find_or_create_buffer(const TpSegment& segmen
         }
     }
 
-    const auto config = get_config_copy();
     if (reassembly_buffers_.size() >= config.max_concurrent_transfers) {
         return nullptr;
     }
 
-    uint32_t initial_length = segment.header.message_length;
-    if (initial_length == 0 && segment.header.message_type != TpMessageType::SINGLE_MESSAGE) {
-        uint32_t wire_offset = 0;
-        bool wire_more = false;
-        if (parse_tp_header(segment.payload.data(), segment.payload.size(), wire_offset, wire_more)) {
-            initial_length = wire_offset + tp_payload_bytes(segment);
-        }
-    }
-
-    auto result = reassembly_buffers_.insert(
-        std::make_pair(key,
-            TpReassemblyBuffer(key.message_id, initial_length, segment.header.session_id)));
-    if (segment.header.message_length == 0) {
-        result.first->second.known_total = false;
-    }
+    auto result = reassembly_buffers_.emplace(key, std::move(new_buffer));
     return &result.first->second;
 }
 
@@ -411,31 +425,46 @@ bool TpReassembler::add_segment_to_buffer(TpReassemblyBuffer& buffer, const TpSe
             return false;
         }
         const size_t bytes = segment.payload.size() - header_size;
-
-        if (buffer.is_segment_received(0, static_cast<uint32_t>(bytes))) {
-            return true;
+        if (bytes > max_message_size) {
+            return false;
+        }
+        const auto single_len = static_cast<uint32_t>(bytes);
+        if (buffer.last_segment_seen && buffer.finalized_length != single_len) {
+            return false;
         }
         if (buffer.known_total && bytes > buffer.total_length) {
             return false;
         }
-        if (!buffer.ensure_size(static_cast<uint32_t>(bytes), max_message_size)) {
+        if (!buffer.ensure_size(single_len, max_message_size)) {
             return false;
+        }
+        if (buffer.is_segment_received(0, single_len)) {
+            buffer.last_segment_seen = true;
+            buffer.finalized_length = single_len;
+            store_someip_header(buffer, segment, true);
+            return true;
         }
 
         /** @implements REQ_TP_081_FW */
         {
             const auto* src = segment.payload.data() + header_size;
-            for (size_t i = 0; i < bytes; ++i) {
-                if (i < buffer.received_segments.size() && buffer.received_segments[i]) {
-                    continue;
+            const size_t overlap_len = std::min(bytes, buffer.received_segments.size());
+            if (overlap_len == 0 ||
+                std::memchr(buffer.received_segments.data(), 1, overlap_len) == nullptr) {
+                std::memcpy(buffer.received_data.data(), src, bytes);
+            } else {
+                for (size_t i = 0; i < bytes; ++i) {
+                    if (i < buffer.received_segments.size() && buffer.received_segments[i] != 0) {
+                        continue;
+                    }
+                    buffer.received_data[i] = src[i];
                 }
-                buffer.received_data[i] = src[i];
             }
         }
-        buffer.mark_segment_received(0, static_cast<uint32_t>(bytes));
+        buffer.mark_segment_received(0, single_len);
         buffer.last_sequence_number = segment.header.sequence_number;
         buffer.last_segment_seen = true;
-        buffer.finalized_length = static_cast<uint32_t>(bytes);
+        buffer.finalized_length = single_len;
         store_someip_header(buffer, segment, true);
         return true;
     }
@@ -452,8 +481,8 @@ bool TpReassembler::add_segment_to_buffer(TpReassemblyBuffer& buffer, const TpSe
 
     const auto bytes = static_cast<uint32_t>(segment.payload.size() - TP_OVERHEAD);
 
-    if (buffer.is_segment_received(wire_offset, bytes)) {
-        return true;
+    if (wire_offset > max_message_size || bytes > max_message_size - wire_offset) {
+        return false;
     }
 
     if (buffer.last_segment_seen &&
@@ -462,44 +491,69 @@ bool TpReassembler::add_segment_to_buffer(TpReassemblyBuffer& buffer, const TpSe
         return false;
     }
 
-    if (buffer.known_total) {
-        if (wire_offset > buffer.total_length ||
-            bytes > buffer.total_length - wire_offset) {
+    if (buffer.known_total &&
+        (wire_offset > buffer.total_length ||
+         bytes > buffer.total_length - wire_offset)) {
+        return false;
+    }
+
+    const uint32_t seg_end = wire_offset + bytes;
+
+    if (!wire_more) {
+        if (buffer.last_segment_seen && buffer.finalized_length != seg_end) {
             return false;
         }
-    } else {
-        if (wire_offset > max_message_size || bytes > max_message_size - wire_offset) {
+        if (buffer.known_total && seg_end != buffer.total_length) {
             return false;
         }
-        if (!buffer.ensure_size(wire_offset + bytes, max_message_size)) {
+        if (!buffer.known_total && seg_end < buffer.total_length) {
             return false;
         }
     }
 
+    const uint32_t target_len =
+        buffer.known_total ? buffer.total_length : std::max(buffer.total_length, seg_end);
+    if (!buffer.ensure_size(target_len, max_message_size)) {
+        return false;
+    }
+
+    if (buffer.is_segment_received(wire_offset, bytes)) {
+        if (!wire_more) {
+            buffer.last_segment_seen = true;
+            buffer.finalized_length = seg_end;
+            if (!buffer.known_total) {
+                buffer.total_length = seg_end;
+            }
+            store_someip_header(buffer, segment, true);
+        }
+        return true;
+    }
+
     if (!wire_more) {
-        const uint32_t implied = wire_offset + bytes;
-        if (buffer.last_segment_seen && buffer.finalized_length != implied) {
-            return false;
-        }
-        if (buffer.known_total && implied != buffer.total_length) {
-            return false;
-        }
         buffer.last_segment_seen = true;
-        buffer.finalized_length = implied;
+        buffer.finalized_length = seg_end;
         if (!buffer.known_total) {
-            buffer.total_length = implied;
+            buffer.total_length = seg_end;
         }
     }
 
     /** @implements REQ_TP_081_FW */
     {
         const auto* src = segment.payload.data() + TP_OVERHEAD;
-        for (uint32_t i = 0; i < bytes; ++i) {
-            const auto buf_idx = static_cast<size_t>(wire_offset) + i;
-            if (buf_idx < buffer.received_segments.size() && buffer.received_segments[buf_idx]) {
-                continue;
+        const size_t mask_size = buffer.received_segments.size();
+        const size_t overlap_len =
+            (wire_offset < mask_size) ? std::min<size_t>(bytes, mask_size - wire_offset) : 0;
+        if (overlap_len == 0 ||
+            std::memchr(buffer.received_segments.data() + wire_offset, 1, overlap_len) == nullptr) {
+            std::memcpy(buffer.received_data.data() + wire_offset, src, bytes);
+        } else {
+            for (uint32_t i = 0; i < bytes; ++i) {
+                const auto buf_idx = static_cast<size_t>(wire_offset) + i;
+                if (buf_idx < buffer.received_segments.size() && buffer.received_segments[buf_idx] != 0) {
+                    continue;
+                }
+                buffer.received_data[buf_idx] = src[i];
             }
-            buffer.received_data[buf_idx] = src[i];
         }
     }
     buffer.mark_segment_received(wire_offset, bytes);
@@ -530,14 +584,7 @@ bool TpReassembler::get_reassembly_progress(uint32_t message_id, uint32_t& recei
         if (pair.first.message_id == message_id) {
             const auto& buffer = pair.second;
             total_bytes = buffer.total_length;
-
-            // received_segments is a per-byte bitmap; count set bits.
-            received_bytes = 0;
-            for (bool const received : buffer.received_segments) {
-                if (received) {
-                    ++received_bytes;
-                }
-            }
+            received_bytes = buffer.received_byte_count;
 
             return true;
         }
@@ -556,13 +603,7 @@ bool TpReassembler::get_reassembly_progress(const TpReassemblyKey& key, uint32_t
 
     const auto& buffer = it->second;
     total_bytes = buffer.total_length;
-
-    received_bytes = 0;
-    for (bool const received : buffer.received_segments) {
-        if (received) {
-            ++received_bytes;
-        }
-    }
+    received_bytes = buffer.received_byte_count;
 
     return true;
 }
@@ -651,27 +692,38 @@ TpConfig TpReassembler::get_config_copy() const {
 
 // TpReassemblyBuffer implementation
 bool TpReassemblyBuffer::is_segment_received(uint32_t offset, uint32_t length) const {
-    if (length == 0) {
+    if (length == 0 || offset > received_segments.size() || length > received_segments.size() - offset) {
         return false;
     }
-    for (uint32_t i = 0; i < length; ++i) {
-        size_t const bit_index = offset + i;
-        if (bit_index >= received_segments.size() || !received_segments[bit_index]) {
-            return false;
-        }
-    }
-    return true;
+    return std::memchr(received_segments.data() + offset, 0, length) == nullptr;
 }
 
 void TpReassemblyBuffer::mark_segment_received(uint32_t offset, uint32_t length) {
-    if (received_segments.size() < total_length) {
-        received_segments.resize(total_length, false);
+    if (length == 0) {
+        return;
     }
 
-    for (uint32_t i = 0; i < length; ++i) {
-        size_t const bit_index = offset + i;
-        if (bit_index < received_segments.size()) {
-            received_segments[bit_index] = true;
+    const size_t target_size = std::min<size_t>(total_length, received_segments.max_size());
+    if (received_segments.size() < target_size) {
+        received_segments.resize(target_size, 0);
+    }
+
+    if (offset >= received_segments.size()) {
+        return;
+    }
+
+    const size_t span = std::min<size_t>(length, received_segments.size() - offset);
+    uint8_t* dst = received_segments.data() + offset;
+    if (std::memchr(dst, 1, span) == nullptr) {
+        std::memset(dst, 1, span);
+        received_byte_count += static_cast<uint32_t>(span);
+        return;
+    }
+
+    for (size_t i = 0; i < span; ++i) {
+        if (dst[i] == 0) {
+            dst[i] = 1;
+            ++received_byte_count;
         }
     }
 }
@@ -685,17 +737,15 @@ bool TpReassemblyBuffer::is_complete() const {
         return false;
     }
 
-    if (received_segments.size() < finalized_length) {
+    if (received_segments.size() < finalized_length || received_byte_count < finalized_length) {
         return false;
     }
 
-    for (uint32_t i = 0; i < finalized_length; ++i) {
-        if (!received_segments[i]) {
-            return false;
-        }
+    if (received_byte_count == finalized_length && received_segments.size() <= finalized_length) {
+        return true;
     }
 
-    return true;
+    return std::memchr(received_segments.data(), 0, finalized_length) == nullptr;
 }
 
 platform::ByteBuffer TpReassemblyBuffer::get_complete_message() const {
@@ -722,15 +772,15 @@ bool TpReassemblyBuffer::ensure_size(uint32_t needed, uint32_t max_message_size)
     }
     if (received_data.size() < needed) {
         received_data.resize(needed);
-        if (received_data.size() < needed) {
-            return false;
-        }
+    }
+    if (received_data.size() < needed || received_data.data() == nullptr) {
+        return false;
     }
     if (received_segments.size() < needed) {
-        received_segments.resize(needed, false);
-        if (received_segments.size() < needed) {
-            return false;
-        }
+        received_segments.resize(needed, 0);
+    }
+    if (received_segments.size() < needed || received_segments.data() == nullptr) {
+        return false;
     }
     if (total_length < needed) {
         total_length = needed;

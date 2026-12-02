@@ -80,7 +80,11 @@ struct TpConfig {
     /// Serialized SOME/IP message (header + payload) that still fits in
     /// one UDP datagram. The 16-byte header counts toward this budget.
     uint32_t max_single_datagram_size{DEFAULT_SINGLE_DATAGRAM_SIZE};
-    uint32_t max_message_size{1000000};     // Maximum total message size (1MB default)
+#ifdef SOMEIP_STATIC_ALLOC
+    uint32_t max_message_size{SOMEIP_MAX_TP_REASSEMBLY_SIZE};
+#else
+    uint32_t max_message_size{16 * 1024 * 1024};     // Maximum total message size (16MB default)
+#endif
     uint8_t max_retries{3};                 // Maximum retransmission attempts
     std::chrono::milliseconds retry_timeout{500};      // Timeout between retries
     std::chrono::milliseconds reassembly_timeout{5000}; // Timeout for reassembly
@@ -208,7 +212,8 @@ struct TpReassemblyBuffer {
     uint32_t message_id{0};
     uint32_t total_length{0};
     platform::ByteBuffer received_data;
-    platform::Vector<bool, MAX_TP_REASSEMBLY_SIZE> received_segments;
+    platform::Vector<uint8_t, MAX_TP_REASSEMBLY_SIZE> received_segments;
+    uint32_t received_byte_count{0};
     std::chrono::steady_clock::time_point start_time{std::chrono::steady_clock::now()};
     uint8_t last_sequence_number{0};
     uint16_t session_id{0};  // Track Session ID for stale detection (feat_req_someiptp_795)

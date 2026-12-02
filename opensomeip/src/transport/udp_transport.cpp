@@ -26,6 +26,7 @@
 #include "transport/message_rejection.h"
 #include "transport/transport.h"
 
+#include <algorithm>
 #include <array>
 #include <atomic>
 #include <chrono>
@@ -514,8 +515,10 @@ std::optional<MulticastError> UdpTransport::last_multicast_error() const {
 /** @implements REQ_TRANSPORT_010, REQ_TP_091, REQ_TRANSPORT_026
  *  @satisfies feat_req_someiptp_785 */
 void UdpTransport::receive_loop() {
-    platform::ByteBuffer buffer(config_.receive_buffer_size);
-    if (buffer.data() == nullptr) { return; }
+    constexpr size_t kMaxDatagramBuffer = 65536;
+    const size_t rx_buf_size = std::min(config_.receive_buffer_size, kMaxDatagramBuffer);
+    platform::ByteBuffer buffer(rx_buf_size);
+    if (rx_buf_size == 0 || buffer.data() == nullptr) { return; }
 
     while (running_) {
         if (tp_manager_) {

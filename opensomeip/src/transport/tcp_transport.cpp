@@ -406,7 +406,15 @@ void TcpTransport::finish_close(ConnectionSlot& slot) {
         platform::ScopedLock const lock(table_mutex_);
         slot.conn.socket_fd = SOMEIP_INVALID_SOCKET;
         slot.conn.state = TcpConnectionState::DISCONNECTED;
+#ifndef SOMEIP_STATIC_ALLOC
+        if (slot.conn.receive_buffer.capacity() > 65536) {
+            platform::ByteBuffer().swap(slot.conn.receive_buffer);
+        } else {
+            slot.conn.receive_buffer.clear();
+        }
+#else
         slot.conn.receive_buffer.clear();
+#endif
         // Retires every handle taken on the session that just ended, before the
         // slot can be handed to a new peer.
         ++slot.generation;
@@ -630,6 +638,11 @@ Result TcpTransport::create_socket() {
     if (bound_socket_fd_ == SOMEIP_INVALID_SOCKET) {
         return Result::NETWORK_ERROR;
     }
+
+#if !defined(_WIN32) && !defined(SOMEIP_NET_LWIP)
+    int reuse = 1;
+    static_cast<void>(someip_setsockopt(bound_socket_fd_, SOL_SOCKET, SO_REUSEADDR, &reuse, sizeof(reuse)));
+#endif
 
     // Set socket options (listening socket should be non-blocking)
     return setup_socket_options(bound_socket_fd_, false);
@@ -934,7 +947,15 @@ void TcpTransport::service_peer(someip_socket_t socket_fd) {
 
     if (result != Result::SUCCESS) {
         platform::ScopedLock const lock(table_mutex_);
+#ifndef SOMEIP_STATIC_ALLOC
+        if (slot->conn.receive_buffer.capacity() > 65536) {
+            platform::ByteBuffer().swap(slot->conn.receive_buffer);
+        } else {
+            slot->conn.receive_buffer.clear();
+        }
+#else
         slot->conn.receive_buffer.clear();
+#endif
     }
 
     release_io(*slot);

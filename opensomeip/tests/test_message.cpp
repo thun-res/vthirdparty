@@ -784,15 +784,35 @@ TEST_F(MessageTest, TryDeserializeDistinguishesRejectionClasses) {
     EXPECT_EQ(msg.try_deserialize(valid_request_wire(), /*expect_e2e=*/true),
               Result::MALFORMED_MESSAGE);
 
-    // Payload 65536 exceeds MAX_TCP_PAYLOAD_SIZE (65535). The static ByteBuffer
-    // slab is 65536 bytes, so 16+65536 cannot be constructed there; keep the
-    // assertion on backends that can allocate it.
-    platform::ByteBuffer oversized(16 + 65536, 0);
+#ifdef SOMEIP_STATIC_ALLOC
+    constexpr size_t kLimit = SOMEIP_MAX_TCP_PAYLOAD_SIZE;
+#else
+    constexpr size_t kLimit = 16 * 1024 * 1024;
+    // Dynamic builds accept 65536-byte payloads (exceeding the legacy 65535 cap).
+    platform::ByteBuffer large_64k(16 + 65536, 0);
+    if (!large_64k.empty()) {
+        large_64k[0] = 0x12;
+        large_64k[1] = 0x34;
+        large_64k[3] = 0x01;  // method 0x0001
+        const uint32_t length = 8 + 65536;
+        large_64k[4] = static_cast<uint8_t>((length >> 24) & 0xFF);
+        large_64k[5] = static_cast<uint8_t>((length >> 16) & 0xFF);
+        large_64k[6] = static_cast<uint8_t>((length >> 8) & 0xFF);
+        large_64k[7] = static_cast<uint8_t>(length & 0xFF);
+        large_64k[11] = 0x01;  // session
+        large_64k[12] = SOMEIP_PROTOCOL_VERSION;
+        large_64k[14] = static_cast<uint8_t>(MessageType::REQUEST);
+        EXPECT_EQ(msg.try_deserialize(large_64k), Result::SUCCESS);
+    }
+#endif
+
+    // Payload (kLimit + 1) exceeds MAX_TCP_PAYLOAD_SIZE.
+    platform::ByteBuffer oversized(16 + kLimit + 1, 0);
     if (!oversized.empty()) {
         oversized[0] = 0x12;
         oversized[1] = 0x34;
         oversized[3] = 0x01;  // method 0x0001
-        const uint32_t length = 8 + 65536;
+        const uint32_t length = static_cast<uint32_t>(8 + kLimit + 1);
         oversized[4] = static_cast<uint8_t>((length >> 24) & 0xFF);
         oversized[5] = static_cast<uint8_t>((length >> 16) & 0xFF);
         oversized[6] = static_cast<uint8_t>((length >> 8) & 0xFF);

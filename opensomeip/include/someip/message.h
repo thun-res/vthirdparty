@@ -242,7 +242,11 @@ private:
     static constexpr size_t HEADER_SIZE = 16;
     static constexpr size_t MIN_MESSAGE_SIZE = HEADER_SIZE;
     static constexpr size_t DEFAULT_MAX_PAYLOAD_SIZE = 1400; // Ethernet MTU minus headers
-    static constexpr size_t MAX_TCP_PAYLOAD_SIZE = 65535; // Much larger for TCP
+#ifdef SOMEIP_STATIC_ALLOC
+    static constexpr size_t MAX_TCP_PAYLOAD_SIZE = SOMEIP_MAX_TCP_PAYLOAD_SIZE;
+#else
+    static constexpr size_t MAX_TCP_PAYLOAD_SIZE = 16 * 1024 * 1024; // 16 MiB
+#endif
 
     // Helper methods
     void update_length();
