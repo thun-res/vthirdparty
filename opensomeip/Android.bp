@@ -1,0 +1,72 @@
+/**
+ * Copyright (c) 2026 Vinicius Tadeu Zein
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+cc_defaults {
+    name: "libopensomeip-defaults",
+    cflags: [
+        "-Wno-unused-parameter",
+    ],
+    cppflags: [
+        "-fexceptions",
+    ],
+    cpp_std: "c++17",
+}
+
+cc_library_shared {
+    name: "libopensomeip",
+    defaults: [
+        "libopensomeip-defaults",
+    ],
+    vendor_available: true,
+    srcs: [
+        "src/common/*.cpp",
+        "src/someip/*.cpp",
+        "src/core/*.cpp",
+        "src/serialization/*.cpp",
+        "src/transport/*.cpp",
+        "src/e2e/*.cpp",
+        "src/e2e/e2e_profiles/*.cpp",
+        "src/rpc/*.cpp",
+        "src/sd/*.cpp",
+        "src/events/*.cpp",
+        "src/tp/*.cpp",
+    ],
+    local_include_dirs: [
+        "include",
+        "include/platform/dynamic",
+        "include/platform/posix",
+        "src",
+    ],
+    export_include_dirs: [
+        "include",
+        "include/platform/dynamic",
+        "include/platform/posix",
+    ],
+}
+
+cc_library_shared {
+    name: "libopensomeip_capi",
+    defaults: [
+        "libopensomeip-defaults",
+    ],
+    vendor_available: true,
+    srcs: [
+        "src/capi/*.cpp",
+    ],
+    local_include_dirs: [
+        "include",
+        "src/capi",
+    ],
+    export_include_dirs: [
+        "include",
+    ],
+    shared_libs: [
+        "libopensomeip",
+    ],
+    cflags: [
+        "-DOPENSOMEIP_CAPI_SHARED",
+        "-DOPENSOMEIP_CAPI_BUILDING",
+    ],
+}
