@@ -9,6 +9,8 @@
 
 #include <winsock2.h>
 #include <ws2tcpip.h>
+#include <mswsock.h>
+#include <cstring>
 #include <BaseTsd.h>
 #pragma comment(lib, "ws2_32.lib")
 
@@ -124,19 +126,95 @@ static inline ssize_t someip_recvfrom(someip_socket_t fd, void* buf, size_t len,
                     reinterpret_cast<int*>(addrlen));
 }
 
-static inline int someip_enable_recv_dest(someip_socket_t /*fd*/) {
+static inline int someip_enable_recv_dest(someip_socket_t fd) {
+#if defined(IP_PKTINFO)
+    DWORD on = 1;
+    return setsockopt(fd, IPPROTO_IP, IP_PKTINFO,
+                      reinterpret_cast<const char*>(&on), sizeof(on));
+#else
+    (void)fd;
     return -1;
+#endif
+}
+
+#if defined(IP_PKTINFO) && defined(WSAID_WSARECVMSG)
+static inline LPFN_WSARECVMSG someip_query_wsarecvmsg(someip_socket_t fd) {
+    GUID guid = WSAID_WSARECVMSG;
+    LPFN_WSARECVMSG queried = nullptr;
+    DWORD bytes_returned = 0;
+    if (WSAIoctl(fd, SIO_GET_EXTENSION_FUNCTION_POINTER,
+                 &guid, sizeof(guid),
+                 &queried, sizeof(queried),
+                 &bytes_returned, nullptr, nullptr) == 0) {
+        return queried;
+    }
+    return nullptr;
 }
 
 static inline ssize_t someip_recvfrom_with_dest(someip_socket_t fd, void* buf,
                                                 size_t len, int flags,
                                                 struct sockaddr* src,
                                                 socklen_t* addrlen,
+                                                char* dest_ip, size_t dest_ip_len,
+                                                LPFN_WSARECVMSG wsarecvmsg) {
+    if (dest_ip != nullptr && dest_ip_len > 0) {
+        dest_ip[0] = '\0';
+    }
+    if (wsarecvmsg != nullptr) {
+        WSABUF wsa_buf{};
+        wsa_buf.buf = reinterpret_cast<CHAR*>(buf);
+        wsa_buf.len = static_cast<ULONG>(len);
+
+        alignas(WSACMSGHDR) char cmsg_buf[256];
+        WSAMSG msg{};
+        msg.name = reinterpret_cast<LPSOCKADDR>(src);
+        msg.namelen = (src != nullptr && addrlen != nullptr) ? static_cast<INT>(*addrlen) : 0;
+        msg.lpBuffers = &wsa_buf;
+        msg.dwBufferCount = 1;
+        msg.Control.buf = cmsg_buf;
+        msg.Control.len = static_cast<ULONG>(sizeof(cmsg_buf));
+        msg.dwFlags = static_cast<DWORD>(flags);
+
+        DWORD received = 0;
+        if (wsarecvmsg(fd, &msg, &received, nullptr, nullptr) == SOCKET_ERROR) {
+            return -1;
+        }
+        if (src != nullptr && addrlen != nullptr) {
+            *addrlen = static_cast<socklen_t>(msg.namelen);
+        }
+        if (dest_ip != nullptr && dest_ip_len > 0) {
+            for (WSACMSGHDR* cmsg = WSA_CMSG_FIRSTHDR(&msg); cmsg != nullptr;
+                 cmsg = WSA_CMSG_NXTHDR(&msg, cmsg)) {
+                if (cmsg->cmsg_level == IPPROTO_IP && cmsg->cmsg_type == IP_PKTINFO &&
+                    cmsg->cmsg_len >= WSA_CMSG_LEN(sizeof(IN_PKTINFO))) {
+                    IN_PKTINFO pkt{};
+                    std::memcpy(&pkt, WSA_CMSG_DATA(cmsg), sizeof(pkt));
+                    someip_inet_ntop(AF_INET, &pkt.ipi_addr,
+                                     dest_ip, static_cast<socklen_t>(dest_ip_len));
+                    break;
+                }
+            }
+        }
+        return static_cast<ssize_t>(received);
+    }
+    return someip_recvfrom(fd, buf, len, flags, src, addrlen);
+}
+#endif
+
+static inline ssize_t someip_recvfrom_with_dest(someip_socket_t fd, void* buf,
+                                                size_t len, int flags,
+                                                struct sockaddr* src,
+                                                socklen_t* addrlen,
                                                 char* dest_ip, size_t dest_ip_len) {
+#if defined(IP_PKTINFO) && defined(WSAID_WSARECVMSG)
+    return someip_recvfrom_with_dest(fd, buf, len, flags, src, addrlen, dest_ip, dest_ip_len,
+                                     someip_query_wsarecvmsg(fd));
+#else
     if (dest_ip != nullptr && dest_ip_len > 0) {
         dest_ip[0] = '\0';
     }
     return someip_recvfrom(fd, buf, len, flags, src, addrlen);
+#endif
 }
 
 static inline ssize_t someip_send(someip_socket_t fd, const void* buf, size_t len,

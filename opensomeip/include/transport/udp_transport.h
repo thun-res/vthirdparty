@@ -175,6 +175,9 @@ private:
     Endpoint local_endpoint_;
     UdpTransportConfig config_;
     someip_socket_t socket_fd_{SOMEIP_INVALID_SOCKET};
+#if defined(_WIN32) && defined(IP_PKTINFO) && defined(WSAID_WSARECVMSG)
+    LPFN_WSARECVMSG wsarecvmsg_{nullptr};
+#endif
     std::atomic<bool> running_;
     std::optional<platform::Thread> receive_thread_;
     std::atomic<ITransportListener*> listener_{nullptr};

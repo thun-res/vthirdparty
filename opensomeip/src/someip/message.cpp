@@ -559,8 +559,15 @@ Result Message::header_validation_result() const {
         case ReturnCode::E_E2E_NOT_AVAILABLE:
         case ReturnCode::E_E2E_NO_NEW_DATA:
             break;
-        default:
+        default: {
+            const auto rc = static_cast<uint8_t>(return_code_);
+            const auto base_type = without_tp_flag(message_type_);
+            if (rc >= 0x20U && rc <= 0x5EU &&
+                (base_type == MessageType::RESPONSE || base_type == MessageType::ERROR)) {
+                break;
+            }
             return Result::INVALID_MESSAGE;
+        }
     }
 
     return Result::SUCCESS;

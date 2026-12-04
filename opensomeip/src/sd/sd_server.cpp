@@ -713,13 +713,23 @@ private:
 
         // Check if we offer the requested service
         for (const auto& service : offered_services_) {
-            if (service.instance.service_id == find_entry.get_service_id() &&
+            if (!service.initial_offer_sent) {
+                continue;
+            }
+            if ((find_entry.get_service_id() == 0xFFFF ||
+                 service.instance.service_id == find_entry.get_service_id()) &&
                 (find_entry.get_instance_id() == 0xFFFF ||  // Any instance
-                 service.instance.instance_id == find_entry.get_instance_id())) {
+                 service.instance.instance_id == find_entry.get_instance_id()) &&
+                (find_entry.get_major_version() == 0xFF ||
+                 service.instance.major_version == find_entry.get_major_version()) &&
+                (find_entry.get_minor_version() == 0xFFFFFFFFU ||
+                 service.instance.minor_version == find_entry.get_minor_version())) {
 
                 // Send unicast offer to the finder
                 send_service_offer_to_client(service, sender);
-                break;
+                if (find_entry.get_service_id() != 0xFFFF && find_entry.get_instance_id() != 0xFFFF) {
+                    break;
+                }
             }
         }
     }
@@ -747,6 +757,7 @@ private:
         }
 
         bool nack = false;
+        uint8_t expected_protocol = 0x11;
         {
             platform::ScopedLock const lock(offered_services_mutex_);
             const auto svc_it = std::find_if(offered_services_.begin(), offered_services_.end(),
@@ -754,9 +765,11 @@ private:
                     return svc.instance.service_id == service_id &&
                            svc.instance.instance_id == instance_id;
                 });
-            if (svc_it == offered_services_.end()) {
+            if (svc_it == offered_services_.end() ||
+                svc_it->instance.major_version != subscription_entry.get_major_version()) {
                 nack = true;
             } else {
+                expected_protocol = svc_it->instance.protocol;
                 bool eventgroup_found = false;
                 for (const auto& eg : svc_it->eventgroups) {
                     if (eg.eventgroup_id == eventgroup_id) {
@@ -800,8 +813,8 @@ private:
                 has_conflicting_options = true;
                 return;
             }
-            // Prefer UDP as the event-delivery endpoint when both are present.
-            if (!have_event_endpoint || proto == 0x11) {
+            // Prefer the endpoint matching the offered service protocol when both are present.
+            if (!have_event_endpoint || proto == expected_protocol) {
                 event_ip = ep.get_ipv4_address_string();
                 event_port = ep.get_port();
                 event_protocol = proto;
@@ -843,16 +856,22 @@ private:
             return;
         }
 
-        (void)event_protocol;
+        if (expected_protocol != 0 && event_protocol != expected_protocol) {
+            send_subscribe_nack(subscription_entry, reply_to);
+            return;
+        }
+
         InitialDataDelivery delivery = InitialDataDelivery::DEFAULT;
         if (message.explicit_initial_data_control()) {
             delivery = subscription_entry.get_initial_data_requested()
                 ? InitialDataDelivery::REQUESTED
                 : InitialDataDelivery::SUPPRESSED;
         }
+        const auto delivery_proto = event_protocol == 0x06 ? transport::TransportProtocol::TCP
+                                                           : transport::TransportProtocol::UDP;
         send_subscribe_response(
             subscription_entry, reply_to, true, ttl,
-            transport::Endpoint(event_ip, event_port), delivery);
+            transport::Endpoint(event_ip, event_port, delivery_proto), delivery);
     }
 
     void handle_stop_subscribe(const EventGroupEntry& subscription_entry,

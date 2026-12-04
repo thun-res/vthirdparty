@@ -250,6 +250,9 @@ Result UdpTransport::stop() {
     if (receive_thread_ && receive_thread_->joinable()) {
         receive_thread_->join();
     }
+#if defined(_WIN32) && defined(IP_PKTINFO) && defined(WSAID_WSARECVMSG)
+    wsarecvmsg_ = nullptr;
+#endif
 
     return Result::SUCCESS;
 }
@@ -350,6 +353,9 @@ Result UdpTransport::leave_multicast_group(const platform::String<>& multicast_a
 Result UdpTransport::create_socket() {
     platform::ScopedLock const lock(socket_mutex_);
 
+#if defined(_WIN32) && defined(IP_PKTINFO) && defined(WSAID_WSARECVMSG)
+    wsarecvmsg_ = nullptr;
+#endif
     socket_fd_ = someip_socket(AF_INET, SOCK_DGRAM, 0);
     if (socket_fd_ == SOMEIP_INVALID_SOCKET) {
         return Result::NETWORK_ERROR;
@@ -413,7 +419,13 @@ Result UdpTransport::create_socket() {
     }
 
     // Destination address for multicast vs unicast filtering (POSIX only).
+#if defined(_WIN32) && defined(IP_PKTINFO) && defined(WSAID_WSARECVMSG)
+    wsarecvmsg_ = (someip_enable_recv_dest(socket_fd_) == 0)
+                      ? someip_query_wsarecvmsg(socket_fd_)
+                      : nullptr;
+#else
     static_cast<void>(someip_enable_recv_dest(socket_fd_));
+#endif
 
     return Result::SUCCESS;
 }
@@ -535,96 +547,116 @@ void UdpTransport::receive_loop() {
         }
 
         if (result == Result::SUCCESS && bytes_received > 0) {
-            MessagePtr const message = platform::allocate_message();
-            if (!message) {
-                MessageRejectionInfo info;
-                info.sender = sender;
-                info.result = Result::OUT_OF_MEMORY;
-                info.stage = MessageRejectionStage::DESERIALIZE;
-                fill_rejection_ids(info, buffer.data(), bytes_received);
-                notify_rejection(info);
-                continue;
-            }
+            size_t offset = 0;
+            while (offset < bytes_received) {
+                const uint8_t* const frame_data = buffer.data() + offset;
+                const size_t remaining = bytes_received - offset;
+                size_t frame_size = remaining;
 
-            bool delivered = false;
-            const bool tp_datagram = config_.enable_tp && tp_manager_ &&
-                bytes_received >= 15 &&
-                (buffer.data()[14] & 0x20U) != 0U;
+                if (remaining >= 16) {
+                    const uint32_t wire_length =
+                        (static_cast<uint32_t>(frame_data[4]) << 24U) |
+                        (static_cast<uint32_t>(frame_data[5]) << 16U) |
+                        (static_cast<uint32_t>(frame_data[6]) << 8U) |
+                        static_cast<uint32_t>(frame_data[7]);
+                    if (wire_length >= 8U && static_cast<uint64_t>(wire_length) + 8ULL <= remaining) {
+                        frame_size = static_cast<size_t>(wire_length) + 8U;
+                    }
+                }
 
-            if (tp_datagram) {
-                const uint32_t sender_ipv4 = ntohl(someip_inet_addr(sender.get_address().c_str()));
-                Result ingest_error = Result::SUCCESS;
-                if (tp_manager_->ingest_datagram(buffer.data(), bytes_received, *message,
-                                                 sender_ipv4, sender.get_port(),
-                                                 &ingest_error)) {
-                    // E2E is checked on the reassembled message, not on a segment.
-                    if (config_.e2e_receive.empty()) {
+                MessagePtr const message = platform::allocate_message();
+                if (!message) {
+                    MessageRejectionInfo info;
+                    info.sender = sender;
+                    info.result = Result::OUT_OF_MEMORY;
+                    info.stage = MessageRejectionStage::DESERIALIZE;
+                    fill_rejection_ids(info, frame_data, frame_size);
+                    notify_rejection(info);
+                    break;
+                }
+
+                bool delivered = false;
+                const bool tp_datagram = config_.enable_tp && tp_manager_ &&
+                    frame_size >= 15 &&
+                    (frame_data[14] & 0x20U) != 0U;
+
+                if (tp_datagram) {
+                    const uint32_t sender_ipv4 = ntohl(someip_inet_addr(sender.get_address().c_str()));
+                    Result ingest_error = Result::SUCCESS;
+                    if (tp_manager_->ingest_datagram(frame_data, frame_size, *message,
+                                                     sender_ipv4, sender.get_port(),
+                                                     &ingest_error)) {
+                        // E2E is checked on the reassembled message, not on a segment.
+                        if (config_.e2e_receive.empty()) {
+                            delivered = true;
+                        } else {
+                            const platform::ByteBuffer wire = message->serialize();
+                            const e2e::E2EReceiveOutcome e2e_outcome = e2e::receive_if_e2e_protected(
+                                config_.e2e_receive, wire.data(), wire.size(), *message);
+                            if (e2e_outcome.status == e2e::E2EReceiveStatus::REJECTED) {
+                                MessageRejectionInfo info;
+                                info.sender = sender;
+                                info.result = e2e_outcome.result;
+                                info.stage = e2e_outcome.integrity_failure
+                                                 ? MessageRejectionStage::E2E_INTEGRITY
+                                                 : MessageRejectionStage::DESERIALIZE;
+                                fill_rejection_ids(info, *message, wire.size());
+                                notify_rejection(info);
+                            } else {
+                                delivered = true;
+                            }
+                        }
+                    } else if (ingest_error != Result::SUCCESS) {
+                        MessageRejectionInfo info;
+                        info.sender = sender;
+                        info.result = ingest_error;
+                        info.stage = MessageRejectionStage::TP_REASSEMBLY;
+                        fill_rejection_ids(info, frame_data, frame_size);
+                        notify_rejection(info);
+                    }
+                    // Incomplete reassembly is not a rejection; wait for more segments.
+                } else {
+                    const e2e::E2EReceiveOutcome e2e_outcome = e2e::receive_if_e2e_protected(
+                        config_.e2e_receive, frame_data, frame_size, *message);
+                    if (e2e_outcome.status == e2e::E2EReceiveStatus::REJECTED) {
+                        MessageRejectionInfo info;
+                        info.sender = sender;
+                        info.result = e2e_outcome.result;
+                        info.stage = e2e_outcome.integrity_failure
+                                         ? MessageRejectionStage::E2E_INTEGRITY
+                                         : MessageRejectionStage::DESERIALIZE;
+                        // try_deserialize can fail before it writes Message IDs.
+                        if (e2e_outcome.integrity_failure) {
+                            fill_rejection_ids(info, *message, frame_size);
+                        } else {
+                            fill_rejection_ids(info, frame_data, frame_size);
+                        }
+                        notify_rejection(info);
+                    } else if (e2e_outcome.status == e2e::E2EReceiveStatus::ACCEPTED ||
+                               message->deserialize(frame_data, frame_size)) {
                         delivered = true;
                     } else {
-                        const platform::ByteBuffer wire = message->serialize();
-                        const e2e::E2EReceiveOutcome e2e_outcome = e2e::receive_if_e2e_protected(
-                            config_.e2e_receive, wire.data(), wire.size(), *message);
-                        if (e2e_outcome.status == e2e::E2EReceiveStatus::REJECTED) {
-                            MessageRejectionInfo info;
-                            info.sender = sender;
-                            info.result = e2e_outcome.result;
-                            info.stage = e2e_outcome.integrity_failure
-                                             ? MessageRejectionStage::E2E_INTEGRITY
-                                             : MessageRejectionStage::DESERIALIZE;
-                            fill_rejection_ids(info, *message, wire.size());
-                            notify_rejection(info);
-                        } else {
-                            delivered = true;
-                        }
+                        MessageRejectionInfo info;
+                        info.sender = sender;
+                        info.result = Result::MALFORMED_MESSAGE;
+                        info.stage = MessageRejectionStage::DESERIALIZE;
+                        fill_rejection_ids(info, frame_data, frame_size);
+                        notify_rejection(info);
                     }
-                } else if (ingest_error != Result::SUCCESS) {
-                    MessageRejectionInfo info;
-                    info.sender = sender;
-                    info.result = ingest_error;
-                    info.stage = MessageRejectionStage::TP_REASSEMBLY;
-                    fill_rejection_ids(info, buffer.data(), bytes_received);
-                    notify_rejection(info);
                 }
-                // Incomplete reassembly is not a rejection; wait for more segments.
-            } else {
-                const e2e::E2EReceiveOutcome e2e_outcome = e2e::receive_if_e2e_protected(
-                    config_.e2e_receive, buffer.data(), bytes_received, *message);
-                if (e2e_outcome.status == e2e::E2EReceiveStatus::REJECTED) {
-                    MessageRejectionInfo info;
-                    info.sender = sender;
-                    info.result = e2e_outcome.result;
-                    info.stage = e2e_outcome.integrity_failure
-                                     ? MessageRejectionStage::E2E_INTEGRITY
-                                     : MessageRejectionStage::DESERIALIZE;
-                    // try_deserialize can fail before it writes Message IDs.
-                    if (e2e_outcome.integrity_failure) {
-                        fill_rejection_ids(info, *message, bytes_received);
-                    } else {
-                        fill_rejection_ids(info, buffer.data(), bytes_received);
-                    }
-                    notify_rejection(info);
-                } else if (e2e_outcome.status == e2e::E2EReceiveStatus::ACCEPTED ||
-                           message->deserialize(buffer.data(), bytes_received)) {
-                    delivered = true;
-                } else {
-                    MessageRejectionInfo info;
-                    info.sender = sender;
-                    info.result = Result::MALFORMED_MESSAGE;
-                    info.stage = MessageRejectionStage::DESERIALIZE;
-                    fill_rejection_ids(info, buffer.data(), bytes_received);
-                    notify_rejection(info);
-                }
-            }
 
-            if (delivered) {
-                auto* l = listener_.load(std::memory_order_acquire);
-                if (l != nullptr) {
-                    l->on_message_received(message, sender, destination);
-                } else {
-                    platform::ScopedLock const lock(queue_mutex_);
-                    receive_queue_.emplace(message, sender);
-                    queue_cv_.notify_one();
+                if (delivered) {
+                    auto* l = listener_.load(std::memory_order_acquire);
+                    if (l != nullptr) {
+                        l->on_message_received(message, sender, destination);
+                    } else {
+                        platform::ScopedLock const lock(queue_mutex_);
+                        receive_queue_.emplace(message, sender);
+                        queue_cv_.notify_one();
+                    }
                 }
+
+                offset += frame_size;
             }
         } else if (result == Result::NOT_CONNECTED) {
             // Socket was closed, exit loop
@@ -691,15 +723,23 @@ Result UdpTransport::receive_data(platform::ByteBuffer& data, Endpoint& sender,
     destination = Endpoint("", 0);
 
     std::array<char, INET_ADDRSTRLEN> dest_ip{};
-    ssize_t received = someip_recvfrom_with_dest(
-        socket_fd_, data.data(), data.size(), 0,
-        reinterpret_cast<sockaddr*>(&src_addr), &addr_len,
-        dest_ip.data(), dest_ip.size());
+    auto recv_once = [&]() -> ssize_t {
+#if defined(_WIN32) && defined(IP_PKTINFO) && defined(WSAID_WSARECVMSG)
+        return wsarecvmsg_ != nullptr
+                   ? someip_recvfrom_with_dest(socket_fd_, data.data(), data.size(), 0,
+                                               reinterpret_cast<sockaddr*>(&src_addr), &addr_len,
+                                               dest_ip.data(), dest_ip.size(), wsarecvmsg_)
+                   : someip_recvfrom(socket_fd_, data.data(), data.size(), 0,
+                                     reinterpret_cast<sockaddr*>(&src_addr), &addr_len);
+#else
+        return someip_recvfrom_with_dest(socket_fd_, data.data(), data.size(), 0,
+                                         reinterpret_cast<sockaddr*>(&src_addr), &addr_len,
+                                         dest_ip.data(), dest_ip.size());
+#endif
+    };
+    ssize_t received = recv_once();
     while (received < 0 && someip_socket_errno() == SOMEIP_EINTR) {
-        received = someip_recvfrom_with_dest(
-            socket_fd_, data.data(), data.size(), 0,
-            reinterpret_cast<sockaddr*>(&src_addr), &addr_len,
-            dest_ip.data(), dest_ip.size());
+        received = recv_once();
     }
 
     if (received < 0) {

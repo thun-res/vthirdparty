@@ -206,6 +206,7 @@ public:
         find_entry.set_service_id(service_id);
         find_entry.set_instance_id(0xFFFF);
         find_entry.set_major_version(0xFF);
+        find_entry.set_minor_version(0xFFFFFFFFU);
         find_entry.set_ttl(3);
 
         SdMessage sd_message;
@@ -289,11 +290,13 @@ public:
                              eventgroup_id;
 
         bool peer_explicit = false;
+        uint8_t major_version = 0x01;
         {
             platform::ScopedLock const lock(available_services_mutex_);
             const auto cached = cached_services_.find(make_service_key(service_id, instance_id));
             if (cached != cached_services_.end()) {
                 peer_explicit = cached->second.explicit_initial_data;
+                major_version = cached->second.instance.major_version;
             }
         }
 
@@ -311,7 +314,7 @@ public:
             sub.service_id = service_id;
             sub.instance_id = instance_id;
             sub.eventgroup_id = eventgroup_id;
-            sub.major_version = 0x01;
+            sub.major_version = major_version;
             sub.ttl_seconds = 3600;
             sub.state = SubscriptionState::PENDING_ACK;
             // Preserve prior multicast ownership across replay / resubscribe so
@@ -342,7 +345,7 @@ public:
         subscribe_entry.set_service_id(service_id);
         subscribe_entry.set_instance_id(instance_id);
         subscribe_entry.set_eventgroup_id(eventgroup_id);
-        subscribe_entry.set_major_version(0x01);
+        subscribe_entry.set_major_version(major_version);
         subscribe_entry.set_ttl(3600);
         subscribe_entry.set_initial_data_requested(request_initial);
 
@@ -355,7 +358,7 @@ public:
             stop_entry.set_service_id(service_id);
             stop_entry.set_instance_id(instance_id);
             stop_entry.set_eventgroup_id(eventgroup_id);
-            stop_entry.set_major_version(0x01);
+            stop_entry.set_major_version(major_version);
             stop_entry.set_ttl(0);
             stop_entry.set_index1(0);
             stop_entry.set_num_opts1(1);
@@ -415,11 +418,20 @@ public:
             return false;
         }
 
+        uint8_t major_version = 0x01;
+        {
+            platform::ScopedLock const lock(available_services_mutex_);
+            const auto cached = cached_services_.find(make_service_key(service_id, instance_id));
+            if (cached != cached_services_.end()) {
+                major_version = cached->second.instance.major_version;
+            }
+        }
+
         EventGroupEntry unsubscribe_entry(EntryType::STOP_SUBSCRIBE_EVENTGROUP);
         unsubscribe_entry.set_service_id(service_id);
         unsubscribe_entry.set_instance_id(instance_id);
         unsubscribe_entry.set_eventgroup_id(eventgroup_id);
-        unsubscribe_entry.set_major_version(0x01);
+        unsubscribe_entry.set_major_version(major_version);
         unsubscribe_entry.set_ttl(0);  // TTL = 0 means unsubscribe
 
         SdMessage sd_message;
