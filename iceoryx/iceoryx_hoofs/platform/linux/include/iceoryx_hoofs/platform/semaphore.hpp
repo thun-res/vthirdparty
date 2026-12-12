@@ -24,7 +24,7 @@
 #define _XOPEN_SOURCE 600
 #endif
 
-#if defined(__USE_XOPEN2K)
+#if defined(__GLIBC__) && (__GLIBC__ > 2 || (__GLIBC__ == 2 && __GLIBC_MINOR__ >= 30)) && defined(__USE_GNU)
 #ifndef IOX_HAS_SEM_CLOCKWAIT
 #define IOX_HAS_SEM_CLOCKWAIT
 #endif

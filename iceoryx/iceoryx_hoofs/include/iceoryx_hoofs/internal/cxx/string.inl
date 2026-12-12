@@ -100,8 +100,12 @@ inline string<Capacity>::string(const char (&other)[N]) noexcept
 
 template <uint64_t Capacity>
 inline string<Capacity>::string(TruncateToCapacity_t, const char* const other) noexcept
-    : string(TruncateToCapacity, other, [&]() -> uint64_t { return other ? strnlen(other, Capacity) : 0U; }())
 {
+    while (other != nullptr && m_rawstringSize < Capacity && other[m_rawstringSize] != '\0')
+    {
+        m_rawstring[m_rawstringSize] = other[m_rawstringSize];
+        ++m_rawstringSize;
+    }
 }
 
 template <uint64_t Capacity>
