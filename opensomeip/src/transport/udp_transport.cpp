@@ -187,7 +187,7 @@ Result UdpTransport::disconnect() {
 }
 
 bool UdpTransport::is_connected() const {
-    return is_running() && socket_fd_ != SOMEIP_INVALID_SOCKET;
+    return is_running();
 }
 
 Endpoint UdpTransport::get_local_endpoint() const {
@@ -239,16 +239,19 @@ Result UdpTransport::stop() {
     running_.store(false, std::memory_order_release);
     listener_.store(nullptr, std::memory_order_release);
 
-    // Close socket to wake up receive thread
     if (socket_fd_ != SOMEIP_INVALID_SOCKET) {
         someip_shutdown_socket(socket_fd_);
-        someip_close_socket(socket_fd_);
-        socket_fd_ = SOMEIP_INVALID_SOCKET;
     }
 
     // Wait for receive thread to finish
     if (receive_thread_ && receive_thread_->joinable()) {
         receive_thread_->join();
+    }
+
+    platform::ScopedLock const lock(socket_mutex_);
+    if (socket_fd_ != SOMEIP_INVALID_SOCKET) {
+        someip_close_socket(socket_fd_);
+        socket_fd_ = SOMEIP_INVALID_SOCKET;
     }
 #if defined(_WIN32) && defined(IP_PKTINFO) && defined(WSAID_WSARECVMSG)
     wsarecvmsg_ = nullptr;
@@ -409,13 +412,17 @@ Result UdpTransport::create_socket() {
             socket_fd_ = SOMEIP_INVALID_SOCKET;
             return Result::NETWORK_ERROR;
         }
-    } else if (config_.enable_tp) {
+    } else {
         int timeout_ms = 100;
         const auto reassembly_ms = config_.tp_config.reassembly_timeout.count();
-        if (reassembly_ms > 0 && reassembly_ms < timeout_ms) {
+        if (config_.enable_tp && reassembly_ms > 0 && reassembly_ms < timeout_ms) {
             timeout_ms = static_cast<int>(reassembly_ms);
         }
-        (void)someip_set_socket_timeout(socket_fd_, SO_RCVTIMEO, timeout_ms);
+        if (someip_set_socket_timeout(socket_fd_, SO_RCVTIMEO, timeout_ms) < 0) {
+            someip_close_socket(socket_fd_);
+            socket_fd_ = SOMEIP_INVALID_SOCKET;
+            return Result::NETWORK_ERROR;
+        }
     }
 
     // Destination address for multicast vs unicast filtering (POSIX only).
@@ -541,6 +548,9 @@ void UdpTransport::receive_loop() {
         Endpoint destination;
         size_t bytes_received = 0;
         const Result result = receive_data(buffer, sender, destination, bytes_received);
+        if (!running_.load(std::memory_order_acquire)) {
+            break;
+        }
 
         if (tp_manager_) {
             tp_manager_->process_timeouts();
@@ -688,7 +698,7 @@ void UdpTransport::notify_rejection(const MessageRejectionInfo& info) {
 Result UdpTransport::send_data(const platform::ByteBuffer& data, const Endpoint& endpoint) {
     platform::ScopedLock const lock(socket_mutex_);
 
-    if (socket_fd_ == SOMEIP_INVALID_SOCKET) {
+    if (!running_.load(std::memory_order_acquire) || socket_fd_ == SOMEIP_INVALID_SOCKET) {
         return Result::NOT_CONNECTED;
     }
 
